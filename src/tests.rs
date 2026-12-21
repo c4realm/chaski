@@ -1,0 +1,738 @@
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+use crate::config::{load_config, resolve_settings, CliOverrides};
+use crate::constants::{
+    build_logo_lines, format_edge_node, parse_colo_info, render_sparkline, render_thick_bar,
+    set_unicode, split_legacy_iface_vpn, to_ascii,
+};
+use crate::doctor::run_doctor;
+use crate::history::HistoryStore;
+use crate::theme::{next_theme, normalize_theme_name};
+use crate::update::{
+    channel_label, is_newer, parse_update_interval, parse_version, remember_update_prompt,
+    should_auto_prompt_update, update_badge_text, upgrade_command, UpdateInfo,
+};
+
+#[test]
+fn test_parse_colo_info_variants() {
+    let (code, disp) = parse_colo_info(None);
+    assert_eq!(code, "--");
+    assert_eq!(disp, "Detecting...");
+
+    let json_val: serde_json::Value =
+        serde_json::json!({"iata": "hyd", "city": "Hyderabad", "cca2": "in"});
+    let (code, disp) = parse_colo_info(Some(&json_val));
+    assert_eq!(code, "HYD");
+    assert_eq!(disp, "HYD (Hyderabad, IN)");
+
+    let s_val = serde_json::Value::String("SIN".to_string());
+    let (code, disp) = parse_colo_info(Some(&s_val));
+    assert_eq!(code, "SIN");
+    assert_eq!(disp, "SIN (Singapore, SG)");
+
+    assert_eq!(format_edge_node("HYD", true), "░░░ (░░░░░░░░░░)");
+}
+
+#[test]
+fn test_split_legacy_iface_vpn() {
+    let (iface, vpn) = split_legacy_iface_vpn("Wi-Fi (en0) + VPN(utun0)", "");
+    assert_eq!(iface, "Wi-Fi (en0)");
+    assert_eq!(vpn, "utun0");
+
+    let (iface2, vpn2) = split_legacy_iface_vpn("Ethernet (eth0)", "wg0");
+    assert_eq!(iface2, "Ethernet (eth0)");
+    assert_eq!(vpn2, "wg0");
+}
+
+#[test]
+fn test_unicode_and_ascii_rendering() {
+    set_unicode(true);
+    let bar_u = render_thick_bar(10, 0.5);
+    assert_eq!(bar_u.chars().count(), 10);
+    assert!(bar_u.contains('█'));
+
+    let spark_u = render_sparkline(&[10.0, 20.0, 30.0, 40.0], Some(40.0), 0.0);
+    assert_eq!(spark_u.chars().count(), 2);
+
+    set_unicode(false);
+    let bar_a = render_thick_bar(10, 0.5);
+    assert_eq!(bar_a, "#####-----");
+    assert_eq!(to_ascii("╭─●─♥─🔒─╮"), "+-*-<3-[LOCK]-+");
+    let logo_a = build_logo_lines("●");
+    assert_eq!(logo_a.len(), 5);
+    assert!(logo_a[0].contains('*'));
+    set_unicode(true);
+}
+
+#[test]
+fn test_theme_helpers() {
+    assert_eq!(normalize_theme_name("  DRACULA "), "dracula");
+    assert_eq!(normalize_theme_name("nonexistent"), "default");
+    assert_eq!(next_theme("default"), "dragonfire");
+    assert_eq!(next_theme("solarized-light"), "default");
+}
+
+#[test]
+fn test_config_load_and_resolve() {
+    let dir = TempDir::new().unwrap();
+    let cfg_path = dir.path().join("config.json");
+    std::fs::write(
+        &cfg_path,
+        r#"{
+            "size": 50,
+            "privacy": true,
+            "color": false,
+            "unicode": false,
+            "theme": "nord",
+            "update_interval": "6h",
+            "unknown_key": 123
+        }"#,
+    )
+    .unwrap();
+
+    let (cfg, issues) = load_config(Some(&cfg_path));
+    assert_eq!(cfg.size, Some(50));
+    assert_eq!(cfg.privacy, Some(true));
+    assert_eq!(cfg.color, Some(false));
+    assert_eq!(cfg.unicode, Some(false));
+    assert_eq!(cfg.theme.as_deref(), Some("nord"));
+    assert_eq!(cfg.update_interval.as_deref(), Some("6h"));
+    assert_eq!(issues.len(), 1);
+
+    let cli = CliOverrides {
+        size: Some(100),
+        privacy: Some(false),
+        ..Default::default()
+    };
+    let resolved = resolve_settings(&cli, &cfg);
+    assert_eq!(resolved.size, 100);
+    assert!(!resolved.privacy);
+    assert!(resolved.no_color);
+    assert!(!resolved.unicode);
+    assert_eq!(resolved.theme, "nord");
+}
+
+#[test]
+fn test_history_store_crud_and_migration() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("history.db");
+
+    // Create legacy minimal table first
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "CREATE TABLE results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tested_at TEXT NOT NULL,
+                ping_ms REAL NOT NULL,
+                download_mbps REAL NOT NULL,
+                upload_mbps REAL NOT NULL
+            )",
+            [],
+        )
+        .unwrap();
+    }
+
+    let store = HistoryStore::open(&db_path).unwrap();
+    store
+        .save(
+            12.34,
+            150.567,
+            45.123,
+            "TestISP",
+            "Bengaluru, IN",
+            "1.2.3.4",
+            "Wi-Fi (en0)",
+            "",
+            25.0,
+            10.0,
+            "BLR (Bengaluru, IN)",
+            "hetzner-nbg1",
+        )
+        .unwrap();
+
+    assert_eq!(store.count().unwrap(), 1);
+    let rows = store.fetch_all().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ping_ms, 12.3);
+    assert_eq!(rows[0].download_mbps, 150.57);
+    assert_eq!(rows[0].isp, "TestISP");
+    assert_eq!(rows[0].server, "hetzner-nbg1");
+
+    store.delete(rows[0].id).unwrap();
+    assert_eq!(store.count().unwrap(), 0);
+
+    // Preferences persistence across reopen
+    assert_eq!(store.get_pref("theme"), None);
+    store.set_pref("theme", "catppuccin").unwrap();
+    store.set_pref("privacy", "true").unwrap();
+    store.set_pref("theme", "nord").unwrap();
+    drop(store);
+
+    let reopened = HistoryStore::open(&db_path).unwrap();
+    assert_eq!(reopened.get_pref("theme").as_deref(), Some("nord"));
+    assert_eq!(reopened.get_pref("privacy").as_deref(), Some("true"));
+}
+
+#[test]
+fn test_update_version_and_prompt_logic() {
+    assert!(parse_version("v0.6.0") > parse_version("v0.6.0-rc1"));
+    assert!(is_newer("v0.7.0", "0.6.0"));
+    assert!(!is_newer("v0.6.0", "0.6.0"));
+    assert_eq!(parse_update_interval(Some("15m")), 900);
+    assert_eq!(parse_update_interval(Some("0")), 0);
+    assert_eq!(parse_update_interval(Some("bad")), 86400);
+
+    let dir = TempDir::new().unwrap();
+    let cache_path = dir.path().join("update.json");
+    remember_update_prompt("v0.7.0", false, &cache_path);
+
+    let info = UpdateInfo {
+        installed: "0.6.0".to_string(),
+        latest: Some("v0.7.0".to_string()),
+        url: Some("https://example.com".to_string()),
+        update_available: true,
+        checked_at: Some(100),
+        stale: false,
+        cached: true,
+        prompted: Some("v0.7.0".to_string()),
+        remind: false,
+        error: None,
+    };
+    assert_eq!(
+        update_badge_text(Some(&info)),
+        "↑ v0.7.0 available · [U] upgrade"
+    );
+    assert!(!should_auto_prompt_update(
+        Some(&info),
+        false,
+        false,
+        false,
+        30,
+        100
+    ));
+
+    let mut info_remind = info.clone();
+    info_remind.remind = true;
+    assert!(should_auto_prompt_update(
+        Some(&info_remind),
+        false,
+        false,
+        false,
+        30,
+        100
+    ));
+    assert!(!should_auto_prompt_update(
+        Some(&info_remind),
+        false,
+        true,
+        false,
+        30,
+        100
+    ));
+    assert_eq!(channel_label("npm"), "npm");
+    assert_eq!(upgrade_command("npm"), "npm install -g @picogeeks/chaski@latest");
+    assert_eq!(upgrade_command("cargo"), "cargo install chaski --force");
+    assert_eq!(upgrade_command("homebrew"), "brew upgrade chaski");
+    assert_eq!(upgrade_command("aur"), "yay -Syu chaski-bin");
+}
+
+#[test]
+fn test_doctor_offline() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("history.db");
+    let (cfg, issues) = load_config(Some(&dir.path().join("missing.json")));
+    let code = run_doctor(&db_path, &cfg, &issues, true, true, true);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn test_man_page_renders_and_parses() {
+    use crate::cli::{render_man_page, CliArgs};
+    use crate::constants::VERSION;
+    use clap::Parser;
+
+    let args = CliArgs::try_parse_from(["chaski", "--man"]).unwrap();
+    assert!(args.man);
+
+    let page = render_man_page();
+    assert!(!page.contains("@VERSION@"));
+    assert!(page.contains(&format!("chaski {VERSION}")));
+    assert!(page.contains(".SH NAME"));
+    assert!(page.contains(".SH OPTIONS"));
+    assert!(page.contains(".SH TUI KEYBINDINGS"));
+    assert!(page.contains("\\-\\-man"));
+    assert!(page.contains("\\-\\-doctor"));
+    assert!(page.contains("\\-\\-privacy"));
+    assert!(page.contains("\\-\\-cli"));
+    assert!(page.contains("\\-\\-simple"));
+    assert!(page.contains("\\-\\-csv"));
+    assert!(page.contains("\\-\\-format"));
+}
+
+#[test]
+fn test_cli_format_flags_and_formatters() {
+    use crate::cli::{
+        format_csv_result, format_simple_result, resolve_cli_format, CliArgs, OutputFormat,
+        ProfileFields,
+    };
+    use clap::Parser;
+
+    assert!(CliArgs::try_parse_from(["chaski", "--run"]).is_err());
+
+    let cli = CliArgs::try_parse_from(["chaski", "--cli"]).unwrap();
+    assert!(cli.cli);
+    assert_eq!(resolve_cli_format(&cli), OutputFormat::Pretty);
+
+    let simple = CliArgs::try_parse_from(["chaski", "--simple"]).unwrap();
+    assert_eq!(resolve_cli_format(&simple), OutputFormat::Simple);
+
+    let csv = CliArgs::try_parse_from(["chaski", "--csv"]).unwrap();
+    assert_eq!(resolve_cli_format(&csv), OutputFormat::Csv);
+
+    let json = CliArgs::try_parse_from(["chaski", "--json"]).unwrap();
+    assert_eq!(resolve_cli_format(&json), OutputFormat::Json);
+
+    let fmt = CliArgs::try_parse_from(["chaski", "--cli", "--format", "csv"]).unwrap();
+    assert_eq!(resolve_cli_format(&fmt), OutputFormat::Csv);
+
+    assert_eq!(
+        format_simple_result(14.23, 245.678, 89.1),
+        "Ping: 14.2 ms\nDownload: 245.68 Mbps\nUpload: 89.10 Mbps"
+    );
+
+    let profile = ProfileFields {
+        isp: "Acme \"Fiber\" ISP".to_string(),
+        location: "City, CC".to_string(),
+        ip: "203.0.113.10".to_string(),
+        lan_ip: "192.0.2.20".to_string(),
+        iface: "Wi-Fi (en0)".to_string(),
+        vpn: String::new(),
+        edge: "DEL (New Delhi, IN)".to_string(),
+        server: "speed.cloudflare.com".to_string(),
+        protocol: "HTTP/1.1".to_string(),
+    };
+    let csv_out = format_csv_result("2026-12-16 02:20", 14.2, 245.67, 89.12, 25.0, 10.0, &profile);
+    let lines: Vec<&str> = csv_out.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("tested_at,ping_ms,download_mbps,upload_mbps"));
+    assert!(lines[1].contains("\"Acme \"\"Fiber\"\" ISP\",\"City, CC\""));
+}
+
+#[test]
+fn test_desktop_entry_install_and_uninstall() {
+    use crate::cli::{
+        desktop_icon_path, install_desktop_entry, render_desktop_entry, uninstall_desktop_entry,
+        CliArgs,
+    };
+    use clap::Parser;
+    use std::path::Path;
+
+    let rendered = render_desktop_entry(Path::new("/usr/local/bin/chaski"));
+    assert!(rendered.contains("Type=Application"));
+    assert!(rendered.contains("Terminal=true"));
+    assert!(rendered.contains("Icon=chaski"));
+    assert!(rendered.contains("Exec=/usr/local/bin/chaski"));
+
+    let quoted = render_desktop_entry(Path::new("/tmp/my dir/chaski"));
+    assert!(quoted.contains("Exec=\"/tmp/my dir/chaski\""));
+
+    let dir = TempDir::new().unwrap();
+    let app_dir = dir.path().join("applications");
+    let installed =
+        install_desktop_entry(Some(&app_dir), Some(Path::new("/usr/local/bin/chaski"))).unwrap();
+    assert_eq!(installed, app_dir.join("chaski.desktop"));
+    assert!(installed.exists());
+    let icon_file = desktop_icon_path(Some(&app_dir));
+    assert!(icon_file.exists());
+
+    let removed = uninstall_desktop_entry(Some(&app_dir)).unwrap();
+    assert_eq!(removed.as_deref(), Some(installed.as_path()));
+    assert!(!installed.exists());
+    assert!(!icon_file.exists());
+    assert_eq!(uninstall_desktop_entry(Some(&app_dir)).unwrap(), None);
+
+    let inst_cli = CliArgs::try_parse_from(["chaski", "--install-desktop"]).unwrap();
+    assert!(inst_cli.install_desktop);
+    let uninst_cli = CliArgs::try_parse_from(["chaski", "--uninstall-desktop"]).unwrap();
+    assert!(uninst_cli.uninstall_desktop);
+}
+
+#[test]
+fn test_server_catalog_and_resolution() {
+    use crate::cli::CliArgs;
+    use crate::servers::{
+        builtin_servers, filter_servers, load_server_catalog, parse_librespeed_json,
+        resolve_server, ProviderKind,
+    };
+    use clap::Parser;
+
+    let sample = r#"[
+        {
+            "id": 42,
+            "name": "Brussels, Belgium (BE)",
+            "server": "//speed.example.be/backend/",
+            "dlURL": "garbage.php",
+            "ulURL": "empty.php",
+            "pingURL": "empty.php"
+        },
+        {
+            "id": 99,
+            "name": "Plain HTTP",
+            "server": "http://insecure.example.com/"
+        }
+    ]"#;
+    let parsed = parse_librespeed_json(sample);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].id, "ls-42");
+    assert_eq!(parsed[0].country, "BE");
+    assert_eq!(parsed[0].provider, ProviderKind::LibreSpeed);
+    assert_eq!(
+        parsed[0].down_url,
+        "https://speed.example.be/backend/garbage.php"
+    );
+
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("servers.json");
+    std::fs::write(&cache, sample).unwrap();
+    let catalog = load_server_catalog(&cache, false);
+    assert!(catalog.len() > builtin_servers().len());
+
+    let by_cc = resolve_server(None, Some("be"), &catalog).unwrap();
+    assert_eq!(by_cc.id, "ls-42");
+
+    let by_id = resolve_server(Some("hetzner-nbg1"), None, &catalog).unwrap();
+    assert_eq!(by_id.country, "DE");
+
+    let custom = resolve_server(Some("https://speed.example.org/100MB.bin"), None, &catalog)
+        .unwrap();
+    assert_eq!(custom.host, "speed.example.org");
+    assert_eq!(custom.provider, ProviderKind::StaticHttp);
+
+    assert!(resolve_server(None, Some("ZZ"), &catalog).is_err());
+    assert_eq!(filter_servers(&catalog, "brussels").len(), 1);
+
+    let cli = CliArgs::try_parse_from([
+        "chaski",
+        "--list-servers",
+        "--country",
+        "BE",
+        "--server",
+        "ls-42",
+    ])
+    .unwrap();
+    assert!(cli.list_servers);
+    assert_eq!(cli.country.as_deref(), Some("BE"));
+    assert_eq!(cli.server.as_deref(), Some("ls-42"));
+}
+
+#[test]
+fn test_generic_country_urls_and_custom_config_servers() {
+    use crate::config::load_config;
+    use crate::servers::{
+        load_server_catalog_with_custom, normalize_country_input, resolve_server, ProviderKind,
+    };
+
+    assert_eq!(normalize_country_input("Germany").as_deref(), Some("DE"));
+    assert_eq!(normalize_country_input("India").as_deref(), Some("IN"));
+    assert_eq!(normalize_country_input("Indonesia").as_deref(), Some("ID"));
+    assert_eq!(normalize_country_input("be").as_deref(), Some("BE"));
+    assert_eq!(normalize_country_input("Atlantis"), None);
+
+    let dir = TempDir::new().unwrap();
+    let cfg_path = dir.path().join("config.json");
+    std::fs::write(
+        &cfg_path,
+        r#"{
+            "server": "Office LibreSpeed",
+            "country": "Germany",
+            "servers": [
+                { "name": "Office LibreSpeed", "country": "Germany", "url": "https://speed.office.local/" },
+                { "name": "NAS File", "country": "US", "type": "http", "down_url": "https://nas.local/100MB.bin" },
+                { "name": "Bad Entry", "url": "ftp://invalid" }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let (cfg, issues) = load_config(Some(&cfg_path));
+    assert_eq!(cfg.servers.len(), 2);
+    assert_eq!(issues.len(), 1);
+
+    let cache = dir.path().join("servers.json");
+    let catalog = load_server_catalog_with_custom(&cache, false, &cfg.servers);
+    assert_eq!(catalog[0].name, "Office LibreSpeed");
+    assert_eq!(catalog[0].country, "DE");
+    assert_eq!(catalog[0].provider, ProviderKind::LibreSpeed);
+    assert_eq!(catalog[1].name, "NAS File");
+    assert_eq!(catalog[1].provider, ProviderKind::StaticHttp);
+
+    // Resolve by country name prefers user's custom server first
+    let by_name = resolve_server(None, Some("Germany"), &catalog).unwrap();
+    assert_eq!(by_name.name, "Office LibreSpeed");
+
+    // Resolve by bare host & LibreSpeed base URL
+    let by_host = resolve_server(Some("nbg1-speed.hetzner.com"), None, &catalog).unwrap();
+    assert_eq!(by_host.id, "hetzner-nbg1");
+
+    let ls_url = resolve_server(Some("https://speed.example.org/"), None, &catalog).unwrap();
+    assert_eq!(ls_url.provider, ProviderKind::LibreSpeed);
+    assert_eq!(ls_url.down_url, "https://speed.example.org/garbage.php");
+    assert_eq!(ls_url.id, "speed.example.org");
+}
+
+#[test]
+fn test_compute_latency_stats() {
+    use crate::engine::compute_latency_stats;
+
+    assert!(compute_latency_stats(&[], 5).is_none());
+
+    let (med, min, max, jit, loss) = compute_latency_stats(&[10.0], 0).unwrap();
+    assert!((med - 10.0).abs() < 1e-6);
+    assert!((min - 10.0).abs() < 1e-6);
+    assert!((max - 10.0).abs() < 1e-6);
+    assert!((jit - 0.0).abs() < 1e-6);
+    assert!((loss - 0.0).abs() < 1e-6);
+
+    // Consecutive diffs: |20-10|=10, |15-20|=5, |25-15|=10 -> avg = 25/3
+    let (med, min, max, jit, loss) =
+        compute_latency_stats(&[10.0, 20.0, 15.0, 25.0], 1).unwrap();
+    assert!((med - 20.0).abs() < 1e-6);
+    assert!((min - 10.0).abs() < 1e-6);
+    assert!((max - 25.0).abs() < 1e-6);
+    assert!((jit - (25.0 / 3.0)).abs() < 1e-6);
+    assert!((loss - 20.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_extract_ping_host_and_parse_icmp_loss() {
+    use crate::engine::{extract_ping_host, parse_icmp_packet_loss};
+
+    assert_eq!(
+        extract_ping_host("speed.cloudflare.com").as_deref(),
+        Some("speed.cloudflare.com")
+    );
+    assert_eq!(
+        extract_ping_host("https://nbg1-speed.hetzner.com:443/100MB.bin").as_deref(),
+        Some("nbg1-speed.hetzner.com")
+    );
+    assert_eq!(
+        extract_ping_host("http://[::1]:8080/ping").as_deref(),
+        Some("::1")
+    );
+    assert_eq!(extract_ping_host("   "), None);
+
+    // macOS / FreeBSD format
+    let mac_out = "10 packets transmitted, 9 packets received, 10.0% packet loss\n";
+    assert_eq!(parse_icmp_packet_loss(mac_out), Some(10.0));
+
+    // Linux iputils format
+    let linux_out = "10 packets transmitted, 10 received, 0% packet loss, time 1805ms\n";
+    assert_eq!(parse_icmp_packet_loss(linux_out), Some(0.0));
+
+    // Total loss
+    let total_loss = "10 packets transmitted, 0 received, 100% packet loss, time 2000ms\n";
+    assert_eq!(parse_icmp_packet_loss(total_loss), Some(100.0));
+
+    // Unparseable / empty
+    assert_eq!(parse_icmp_packet_loss("ping: cannot resolve host"), None);
+}
+
+#[test]
+fn test_history_store_migrates_legacy_db_without_delay_columns() {
+    use crate::history::{DelayMetrics, HistoryStore};
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy.db");
+
+    // Simulate pre-0.8.0 results table without the 7 new delay/loss columns.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tested_at TEXT NOT NULL,
+                ping_ms REAL NOT NULL,
+                download_mbps REAL NOT NULL,
+                upload_mbps REAL NOT NULL,
+                isp TEXT DEFAULT 'Unknown',
+                location TEXT DEFAULT 'Unknown',
+                ip TEXT DEFAULT '',
+                iface TEXT DEFAULT 'Unknown',
+                vpn TEXT DEFAULT '',
+                down_mb REAL DEFAULT 25.0,
+                up_mb REAL DEFAULT 10.0,
+                edge TEXT DEFAULT '--',
+                server TEXT DEFAULT 'cloudflare'
+            );
+            INSERT INTO results (tested_at, ping_ms, download_mbps, upload_mbps, isp)
+            VALUES ('2026-12-01 10:00', 18.5, 250.0, 50.0, 'Legacy ISP');",
+        )
+        .unwrap();
+    }
+
+    let store = HistoryStore::open(&db_path).unwrap();
+    let legacy_rows = store.fetch_all().unwrap();
+    assert_eq!(legacy_rows.len(), 1);
+    assert_eq!(legacy_rows[0].isp, "Legacy ISP");
+    assert_eq!(legacy_rows[0].jitter_ms, None);
+    assert_eq!(legacy_rows[0].packet_loss_pct, None);
+    assert_eq!(legacy_rows[0].ping_min_ms, None);
+    assert_eq!(legacy_rows[0].ping_max_ms, None);
+    assert_eq!(legacy_rows[0].loss_source, None);
+    assert_eq!(legacy_rows[0].down_latency_ms, None);
+    assert_eq!(legacy_rows[0].up_latency_ms, None);
+
+    // Save a new row with full delay/loss/loaded metrics.
+    let metrics = DelayMetrics {
+        jitter_ms: Some(1.44),
+        packet_loss_pct: Some(0.0),
+        ping_min_ms: Some(16.12),
+        ping_max_ms: Some(22.88),
+        loss_source: Some("icmp".to_string()),
+        down_latency_ms: Some(34.26),
+        up_latency_ms: Some(49.71),
+    };
+    store
+        .save_with_metrics(
+            18.2,
+            300.0,
+            60.0,
+            "Test ISP",
+            "City",
+            "1.2.3.4",
+            "Wi-Fi (en0)",
+            "",
+            50.0,
+            20.0,
+            "SIN (Singapore, SG)",
+            "cloudflare",
+            &metrics,
+        )
+        .unwrap();
+
+    let all_rows = store.fetch_all().unwrap();
+    assert_eq!(all_rows.len(), 2);
+    assert_eq!(all_rows[0].jitter_ms, Some(1.4));
+    assert_eq!(all_rows[0].packet_loss_pct, Some(0.0));
+    assert_eq!(all_rows[0].ping_min_ms, Some(16.1));
+    assert_eq!(all_rows[0].ping_max_ms, Some(22.9));
+    assert_eq!(all_rows[0].loss_source.as_deref(), Some("icmp"));
+    assert_eq!(all_rows[0].down_latency_ms, Some(34.3));
+    assert_eq!(all_rows[0].up_latency_ms, Some(49.7));
+}
+
+#[test]
+fn test_check_expected_edge_and_history_server_filter() {
+    use crate::cli::{check_expected_edge, filter_history_by_server};
+    use crate::history::HistoryRow;
+
+    assert_eq!(check_expected_edge(None, "BOM"), (None, None));
+    assert_eq!(check_expected_edge(Some("   "), "BOM"), (None, None));
+    assert_eq!(
+        check_expected_edge(Some("bom"), "BOM"),
+        (Some("BOM".to_string()), Some(true))
+    );
+    assert_eq!(
+        check_expected_edge(Some("BOM"), "DEL"),
+        (Some("BOM".to_string()), Some(false))
+    );
+    assert_eq!(
+        check_expected_edge(Some("BOM"), "--"),
+        (Some("BOM".to_string()), Some(false))
+    );
+
+    let make_row = |id: i64, server: &str, edge: &str| HistoryRow {
+        id,
+        tested_at: "2026-12-20 03:00".to_string(),
+        ping_ms: 20.0,
+        download_mbps: 100.0,
+        upload_mbps: 50.0,
+        isp: "ISP".to_string(),
+        location: "City".to_string(),
+        ip: "1.2.3.4".to_string(),
+        iface: "Wi-Fi (en0)".to_string(),
+        vpn: String::new(),
+        down_mb: 50.0,
+        up_mb: 20.0,
+        edge: edge.to_string(),
+        server: server.to_string(),
+        jitter_ms: None,
+        packet_loss_pct: None,
+        ping_min_ms: None,
+        ping_max_ms: None,
+        loss_source: None,
+        down_latency_ms: None,
+        up_latency_ms: None,
+    };
+
+    let rows = vec![
+        make_row(1, "cloudflare", "BOM (Mumbai, IN)"),
+        make_row(2, "cloudflare", "DEL (New Delhi, IN)"),
+        make_row(3, "hetzner-nbg1", "DE (Nuremberg, DE)"),
+    ];
+
+    assert_eq!(filter_history_by_server(&rows, None).len(), 3);
+    assert_eq!(filter_history_by_server(&rows, Some("  ")).len(), 3);
+
+    let by_server = filter_history_by_server(&rows, Some("hetzner"));
+    assert_eq!(by_server.len(), 1);
+    assert_eq!(by_server[0].id, 3);
+
+    let by_edge = filter_history_by_server(&rows, Some("bom"));
+    assert_eq!(by_edge.len(), 1);
+    assert_eq!(by_edge[0].id, 1);
+
+    let by_cf = filter_history_by_server(&rows, Some("CLOUDFLARE"));
+    assert_eq!(by_cf.len(), 2);
+}
+
+#[test]
+fn test_windows_ping_loss_and_netsh_interfaces() {
+    use crate::engine::{
+        classify_windows_iface, parse_icmp_packet_loss, parse_windows_netsh_interfaces,
+    };
+
+    let win_ok = "    Packets: Sent = 10, Received = 10, Lost = 0 (0% loss),\n";
+    assert_eq!(parse_icmp_packet_loss(win_ok), Some(0.0));
+
+    let win_partial = "    Packets: Sent = 10, Received = 8, Lost = 2 (20% loss),\n";
+    assert_eq!(parse_icmp_packet_loss(win_partial), Some(20.0));
+
+    let win_all = "    Packets: Sent = 10, Received = 0, Lost = 10 (100% loss),\n";
+    assert_eq!(parse_icmp_packet_loss(win_all), Some(100.0));
+
+    let netsh = "\
+Admin State    State          Type             Interface Name
+-------------------------------------------------------------------------
+Enabled        Connected      Dedicated        Wi-Fi
+Enabled        Disconnected   Dedicated        Ethernet
+Enabled        Connected      Dedicated        WireGuard Tunnel
+";
+    let (phys, vpn) = parse_windows_netsh_interfaces(netsh);
+    assert_eq!(phys, "Wi-Fi");
+    assert_eq!(vpn.as_deref(), Some("WireGuard Tunnel"));
+
+    assert_eq!(
+        classify_windows_iface("Wi-Fi"),
+        ("Wi-Fi (Wi-Fi)".to_string(), "Wi-Fi".to_string())
+    );
+    assert_eq!(
+        classify_windows_iface("Ethernet 2"),
+        ("Ethernet (Ethernet 2)".to_string(), "Ethernet".to_string())
+    );
+    assert_eq!(
+        classify_windows_iface("Custom Adapter"),
+        ("Custom Adapter".to_string(), "Network".to_string())
+    );
+}
+
+#[test]
+fn test_to_ascii_translates_theme_and_star() {
+    use crate::constants::{set_unicode, to_ascii};
+
+    set_unicode(false);
+    let out = to_ascii("🎨 ★ 🔒 ♥");
+    set_unicode(true);
+    assert_eq!(out, "[THEME] * [LOCK] <3");
+}

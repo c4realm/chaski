@@ -1,0 +1,29 @@
+[package]
+name = "chaski"
+version = "0.8.1"
+edition = "2021"
+description = "Chaski: a medieval-themed internet speed test TUI + CLI (fork of blip by picogeeks, MIT)"
+license = "MIT"
+readme = "README.md"
+authors = ["Soumitri Pattnaik <hello@picogeeks.com> (original blip)"]
+keywords = ["speedtest", "bandwidth", "latency", "tui", "medieval"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "chaski"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive", "env"] }
+ratatui = "0.29"
+crossterm = "0.28"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "2.10", features = ["json", "tls"] }
+chrono = "0.4"
+ctrlc = "3.4"
+dirs = "5.0"
+
+[dev-dependencies]
+tempfile = "3.13"

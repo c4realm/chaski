@@ -1,0 +1,331 @@
+.TH CHASKI 1 "2026-12-20" "chaski @VERSION@" "User Commands"
+.SH NAME
+chaski \- fast, self-contained terminal bandwidth & latency monitor
+.SH SYNOPSIS
+.B chaski
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B chaski
+is a terminal user interface (TUI) and command-line internet speed test and
+historical bandwidth monitor.
+Running
+.B chaski
+with no mode flags launches the interactive TUI dashboard.
+Pass
+.B \-\-cli
+(or
+.BR \-\-simple ", " \-\-csv ", " \-\-json )
+for a one-shot headless test,
+.B \-\-json
+for machine-readable output,
+.B \-\-history
+to inspect saved runs, or
+.B \-\-doctor
+to diagnose runtime and network health.
+.PP
+Speed tests measure idle latency (median, min, max, and jitter), packet loss
+(OS
+.B ping
+ICMP with automatic HTTP probe fallback), loaded latency (bufferbloat during
+download and upload), download throughput, and upload throughput against
+.B speed.cloudflare.com
+and automatically fall back to alternative endpoints if Cloudflare returns an
+HTTP 403 or WAF block.
+All test history is stored locally in SQLite with zero telemetry or accounts.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print command-line help and exit.
+.TP
+.BR \-v ", " \-\-version
+Print version information and exit.
+.TP
+.B \-\-man
+Print this roff manual page to standard output and exit.
+.TP
+.B \-\-check\-update
+Check GitHub Releases for a newer stable version and exit.
+.TP
+.BR \-c ", " \-\-copy
+Copy the upgrade command to the clipboard (implies
+.BR \-\-check\-update ).
+.TP
+.B \-\-no\-update\-check
+Skip the passive update notice for this run.
+.TP
+.B \-\-doctor
+Diagnose runtime, platform/install channel, terminal, Unicode mode, bundled TLS
+roots, DNS, speed-test endpoint, SQLite integrity, config issues, and update
+cache; then exit.
+Never fetches ISP or public IP metadata.
+Exits non-zero if any check fails.
+.TP
+.B \-\-offline
+Skip DNS and endpoint probes in
+.BR \-\-doctor .
+.TP
+.B \-\-cli
+Run a speed test in non-TUI CLI mode and print progress and summary to standard
+output.
+.TP
+.B \-\-simple
+Output the CLI test result in simple
+.B Ping / Download / Upload
+format (implies
+.BR \-\-cli ).
+.TP
+.B \-\-csv
+Output the CLI test result as CSV (implies
+.BR \-\-cli ).
+.TP
+.BI \-\-history " [N]"
+Print the most recent
+.I N
+saved test runs from SQLite to standard output (default:
+.BR 20 ;
+pass
+.B 0
+for all runs).
+Filterable by server ID or edge node IATA with
+.BR \-\-server .
+.TP
+.BR \-s ", " \-\-size " " \fIMB\fR
+Select the download payload preset in megabytes:
+.B 25
+(25 MB down / 10 MB up),
+.B 50
+(default: 50 MB down / 20 MB up), or
+.B 100
+(100 MB down / 25 MB up).
+.TP
+.BR \-p ", " \-\-privacy
+Enable Privacy Mode: redact ISP, location, public/LAN IP, interface device
+name, VPN name, and edge node across all TUI, CLI, and JSON surfaces.
+.TP
+.B \-\-no\-privacy
+Disable Privacy Mode even when enabled in
+.IR config.json .
+.TP
+.B \-\-no\-save
+Do not save the CLI test result to SQLite history (CLI mode only).
+.TP
+.BI \-\-db " PATH"
+Use a custom SQLite history database path instead of
+.IR ~/.chaski/history.db .
+.TP
+.B \-\-json
+Output the CLI test result (or
+.BR \-\-history ", " \-\-doctor ", " \-\-check\-update )
+as structured JSON on standard output.
+Implies
+.B \-\-cli
+when no other mode flag is given.
+.TP
+.BI \-\-format " FMT"
+Output format for CLI mode:
+.BR pretty ", " simple ", " json ", or " csv .
+.TP
+.BI \-\-theme " NAME"
+Select a built-in color theme:
+.BR default ", " catppuccin ", " dracula ", " tokyo\-night ", " nord ", "
+.BR gruvbox ", " solarized\-dark ", or " solarized\-light .
+.TP
+.BR \-\-no\-color " / " \-\-color
+Force ANSI colors off or on, overriding terminal auto-detection and
+.IR config.json .
+.TP
+.BR \-\-no\-unicode " / " \-\-unicode
+Force ASCII or Unicode box-drawing, bars, sparklines, and glyphs.
+.TP
+.BI \-\-server " VALUE"
+Select a test server by name, hostname, ID, or URL (default:
+.BR cloudflare ).
+When combined with
+.BR \-\-history ,
+filters saved runs and summary stats by server ID or edge node IATA
+(case-insensitive).
+.TP
+.BI \-\-expect\-edge " IATA"
+Warn on standard error and set
+.B edge_matched
+to
+.B false
+in JSON output if the returned edge node IATA code differs from
+.I IATA
+(for example,
+.BR BOM ).
+Useful for detecting Anycast route shifts in cron runs without breaking JSON on
+standard output.
+.TP
+.BI \-\-country " COUNTRY"
+Select a test server by country code or name (e.g.,
+.BR BE ", " DE ", " Germany ).
+.TP
+.B \-\-list\-servers
+List available test servers (filterable with
+.BR \-\-country ,
+supports
+.BR \-\-json )
+and exit.
+.TP
+.B \-\-install\-desktop
+Install a Linux
+.I .desktop
+application menu entry and exit.
+.TP
+.B \-\-uninstall\-desktop
+Remove the Linux
+.I .desktop
+application menu entry and exit.
+.SH TUI KEYBINDINGS
+The interactive TUI requires a terminal of at least
+.B 80x24
+characters.
+.TP
+.B R
+Start a new speed test (ignored if a test is already running); in the update
+popup, remind on next launch.
+.TP
+.B S
+Cycle payload preset
+.RB ( 25\ MB " -> " 50\ MB " -> " 100\ MB ).
+.TP
+.B Up / Down
+Browse saved runs in the test history table.
+.TP
+.B Enter
+Open the full run-details modal
+.RB ( Esc ", " Enter ", " Q ", or " C " to close; "
+.BR Left / Right " or " Up / Down " to step between runs)."
+.TP
+.B Esc
+Cancel a running test, or close an open modal.
+.TP
+.B U
+Open the upgrade modal when a newer release is available, or show update
+status.
+.TP
+.B T
+Toggle the Trends sparkline between Speed
+.RB ( down / up )
+and Latency & Jitter
+.RB ( P / J ).
+.TP
+.B C
+Cycle the active color theme in the main view; copy the upgrade command in the
+update popup.
+.TP
+.B G
+Open the Server / Country picker modal.
+.TP
+.B P
+Toggle Privacy Mode.
+.TP
+.B D
+Delete the selected run from SQLite history.
+.TP
+.B Q
+Quit
+.BR chaski .
+.SH CONFIGURATION
+Optional defaults are read from
+.I ~/.chaski/config.json
+(override path with
+.BR CHASKI_CONFIG ).
+Precedence is:
+.BR "CLI flag > environment variable > config file > terminal auto-detection > built-in default" .
+.PP
+Supported keys:
+.BR size " (25, 50, or 100),"
+.BR privacy " (boolean),"
+.BR color " (boolean),"
+.BR unicode " (boolean),"
+.BR db " (path string),"
+.BR update_interval " (seconds or e.g. \(dq24h\(dq),"
+.BR theme " (theme name),"
+.BR server " (server name, host, ID, or URL),"
+.BR country " (country code or name),"
+and
+.BR servers " (array of custom server objects)."
+Unknown or invalid keys are reported on standard error and ignored.
+.SH ENVIRONMENT
+.TP
+.B CHASKI_CONFIG
+Override path to
+.IR config.json .
+.TP
+.B CHASKI_THEME
+Override the color theme name.
+.TP
+.B CHASKI_NO_UNICODE
+Set to
+.B 1
+(or
+.BR true / yes / on )
+to force ASCII fallback output.
+.TP
+.B CHASKI_NO_UPDATE_CHECK
+Set to
+.B 1
+to disable background GitHub Releases update checks.
+.TP
+.B CHASKI_UPDATE_INTERVAL
+Override update check cache TTL (e.g.
+.BR 30s ", " 15m ", " 24h ", " 7d ", or raw seconds)."
+.TP
+.B NO_COLOR
+Disable ANSI color output when set.
+.SH FILES
+.TP
+.I ~/.chaski/history.db
+SQLite database storing test results and saved TUI preferences.
+.TP
+.I ~/.chaski/config.json
+Optional JSON configuration file.
+.TP
+.I ~/.chaski/servers.json
+Cached LibreSpeed public server directory.
+.TP
+.I ~/.chaski/update.json
+Cached GitHub Releases update-check state.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Runtime error, network failure, or failed
+.B \-\-doctor
+check.
+.TP
+.B 130
+Speed test cancelled by the user (Ctrl-C in
+.B \-\-cli
+mode).
+.SH EXAMPLES
+.TP
+Launch the interactive TUI:
+.B chaski
+.TP
+Run a headless 50 MB test with Privacy Mode and JSON output (not saved):
+.B chaski \-\-cli \-\-size 50 \-\-privacy \-\-json \-\-no\-save
+.TP
+Run a simple speed test for scripts:
+.B chaski \-\-simple \-\-no\-save
+.TP
+View the last 10 saved runs:
+.B chaski \-\-history 10
+.TP
+Check for Cloudflare Anycast edge drift in cron (JSON output):
+.B chaski \-\-cli \-\-expect\-edge BOM \-\-json
+.TP
+Filter saved history to a specific server or edge node:
+.B chaski \-\-history \-\-server BOM
+.TP
+Install or view this manual page directly:
+.B chaski \-\-man > ~/.local/share/man/man1/chaski.1 && man chaski
+.SH AUTHORS
+Written by Soumitri Pattnaik (picogeeks.com).
+.SH REPORTING BUGS
+Report bugs at
+.IR https://github.com/picogeeks/chaski/issues .
