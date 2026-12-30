@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/chaski-sentinel-animated.gif" alt="Chaski — The Network Sentinel with burning forge flames" width="640" />
+
 ```text
 ███ █ █ ███ ███ █ █ ●
 █   █ █ █ █ █   █ █ █
@@ -8,287 +10,386 @@
 ███ █ █ █ █ ███ █ █ █
 ```
 
-# Chaski — The Network Sentinel
+# CHASKI — THE NETWORK SENTINEL
 
-**Local-machine network performance, live traffic visibility, and security inspection for Linux terminals.**
-Interactive TUI and scriptable CLI written in Rust. Named for the swift relay runners of the Inca road.
+**See what leaves your machine. Understand what comes back. Measure how fast it moves.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-d7af5f)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-d75f00?logo=rust&logoColor=white)](https://rustup.rs)
-[![Platform](https://img.shields.io/badge/platform-Linux-5faf5f)](#install)
-[![Status](https://img.shields.io/badge/status-testing-af5faf)](#project-status)
+*A privacy-first Linux network performance, live traffic visibility, and packet-inspection suite built in Rust.*
+*Named for the swift relay couriers of the Inca road.*
 
-[Screenshots](#screenshots) · [Install](#install) · [Usage](#usage) · [Themes](#themes) · [Privacy](#privacy-and-network-behavior) · [Status](#project-status)
+<br/>
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-c99a44?style=for-the-badge)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.85%2B-d75f00?style=for-the-badge&logo=rust&logoColor=white)](https://rustup.rs)
+[![Platform](https://img.shields.io/badge/platform-Linux-5faf5f?style=for-the-badge&logo=linux&logoColor=white)](#installation)
+[![Unsafe Code](https://img.shields.io/badge/unsafe_code-forbidden-8b1e24?style=for-the-badge)](#privacy--security-model)
+[![Promiscuous](https://img.shields.io/badge/promiscuous_mode-disabled-3b4252?style=for-the-badge)](#local-machine-only--no-promiscuous-mode)
+
+<br/>
+
+[Capabilities](#two-pillars-one-sentinel) · [Installation](#installation) · [Quick Start](#quick-start) · [TUI Guide](#interactive-tui-7-views) · [CLI Reference](#cli-reference) · [Security & Privacy](#privacy--security-model) · [Configuration](#configuration)
 
 </div>
 
 ---
 
-## Screenshots
+> [!IMPORTANT]
+> **Local-machine visibility only.** Chaski observes traffic visible to the Linux machine running it — **promiscuous mode is permanently disabled** with no flag, config option, or fallback. It is built for understanding *your own host*, never for intercepting other devices on a LAN.
 
-<!-- Add your screenshots to docs/screenshots/ using these file names. -->
+---
 
-<div align="center">
+## ⚔ Two Pillars, One Sentinel
 
-![Chaski running a test](docs/screenshots/tui-running.png)
-*The courier is on the road: live ping, download and upload cards.*
+Chaski unifies **network performance diagnostics** (preserved from the original Chaski/blip speed tester) with **live local-host security visibility** in a single fast, zero-telemetry Rust binary.
 
-![Chaski finished result](docs/screenshots/tui-result.png)
-*The courier returns, with the final results.*
+```text
+CHASKI — THE NETWORK SENTINEL
+├── Network Visibility & Security
+│   ├── [1] Watchtower   Live rates, packet totals, protocol mix, DNS, indicators
+│   ├── [2] Couriers     Active TCP/UDP sockets & PID/process attribution (/proc)
+│   ├── [3] The Scroll   Live non-promiscuous packets & plain-language inspector
+│   ├── [4] The Realm    Local interfaces, addresses, counters & capture scope
+│   └── [5] Watchmen     Explainable local-traffic indicators (no fake verdicts)
+│
+├── Network Performance (original Chaski)
+│   └── [6] Performance  Ping, jitter, loss, bufferbloat, download/upload & history
+│
+└── Preferences
+    └── [7] Settings     Themes, Privacy Mode, refresh interval & safety status
+```
 
-![Chaski themes](docs/screenshots/themes.png)
-*Cycle palettes with `C`: `default`, `dragonfire`, `elven-forest` and more.*
+---
 
-![Chaski CLI output](docs/screenshots/cli.png)
-*One-shot mode for scripts and quick checks.*
+## ✨ Key Features
 
-</div>
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## Features
+### 🛡 Security & Visibility
+- **Non-promiscuous `libpcap` capture** with explicit `.promisc(false)` and rejection of pseudo-devices (`any`, `nflog`, `usbmon*`).
+- **Human-readable packet inspection** across Ethernet (802.1Q VLAN), ARP, Linux SLL/SLL2, Raw IP, Loopback, IPv4, IPv6, TCP, UDP, ICMP, and ICMPv6.
+- **Safe L7 metadata decoding** for DNS (with compression-loop protection), cleartext HTTP/1.x (secrets redacted), and TLS handshakes (version, SNI, ALPN — never decrypted).
+- **Accurate direction labels** — `OUT`, `IN`, `LOCAL`, and `UNKNOWN` (never guessing when ambiguous).
+- **Pure-Linux connection monitor** reading `/proc/net/*` and `/proc/<pid>/fd` with zero shell commands.
+- **Explainable indicators** flagging repeated SYNs, resets, DNS bursts, uncommon ports, traffic spikes, and new listening sockets — always paired with benign explanations and next steps.
 
-Chaski combines two complementary capabilities in one cohesive tool:
+</td>
+<td width="50%" valign="top">
 
-### Network Performance (preserved original Chaski)
-- **Latency, jitter, packet loss, download and upload** against Cloudflare's speed servers by default.
-- **Custom and LibreSpeed servers:** pick servers by ID, URL or country.
-- **Loaded latency** (bufferbloat) during download and upload.
-- **One-shot CLI** with pretty, simple, JSON and CSV output.
-- **Local history** stored in SQLite (`~/.chaski/history.db`).
-
-### Network Security & Visibility (The Network Sentinel)
-- **Watchtower (`1`):** live inbound/outbound throughput rates, packet totals, protocol distribution, recent DNS activity, recent connections, and security indicators.
-- **Couriers (`2`):** active TCP/UDP IPv4/IPv6 connections from `/proc/net/*` with best-effort PID/process attribution (no shell commands).
-- **The Scroll (`3`):** live non-promiscuous packet stream and interactive Packet Detail Inspector (plain-language explanations, L2/L3/L4/L7 metadata, confidence labels, and redacted hex/ASCII preview).
-- **The Realm (`4`):** local interface discovery, addresses, byte counters, default-route detection, and capture scope guidance.
-- **Watchmen (`5`):** explainable local-machine security indicators (repeated SYNs, resets, DNS bursts, uncommon ports, volume spikes, new listening sockets) with benign explanations and next steps — never claiming proof of malice.
-- **Settings (`7`):** theme, privacy mode, refresh rate, and transparent privacy guarantees.
-- **Eleven themes** including medieval gold/crimson `default`, `dragonfire`, `elven-forest`, `dungeon`, Catppuccin, Dracula, Tokyo Night, Nord, Gruvbox, and Solarized.
-- **Terminal-safe decoding:** strips malicious ANSI/CSI/OSC/bidi control sequences from untrusted packet and process strings.
+### ⚡ Performance & Craft
+- **Full speed-test engine preserved** — idle latency, jitter, ICMP/HTTP packet loss, loaded latency (bufferbloat), download, and upload.
+- **Multiple test servers** — Cloudflare Anycast by default, plus LibreSpeed and custom HTTP endpoints selectable by ID, country, or URL.
+- **Local SQLite history** stored at `~/.chaski/history.db` with automatic schema migrations.
+- **Scriptable CLI** with clean, banner-free `--json`, `--csv`, and `--simple` output modes.
+- **11 terminal themes** anchored by medieval antique gold & crimson (`default`), `dragonfire`, `elven-forest`, and `dungeon`, plus classic palettes.
+- **Hardened terminal rendering** — strips malicious ANSI/CSI/OSC/bidi control sequences from untrusted packet bytes, DNS labels, and process names.
 - **`#![forbid(unsafe_code)]`** enforced across Chaski's own source code.
 
-## Project status
+</td>
+</tr>
+</table>
 
-Chaski is in a **testing phase** and is **not yet production-ready**.
+---
 
-| Area | State |
-|---|---|
-| Build and automated test suite | Working |
-| Measurement engine (ping, download, upload) | Inherited unchanged from blip, still being validated against it |
-| Linux (Debian-based) | Primary platform |
-| macOS | Expected to work, not yet verified |
-| Windows | Not verified |
-| Stability of options, file paths and output formats | May change between versions |
+## 📦 Installation
 
-Please don't rely on it for critical monitoring or billing disputes while it is in this phase. Bug reports and test results from your own machine are very welcome.
+Chaski is distributed as source — no `curl | bash` installer, so you can read what you build.
 
-## Install
+### 1. Prerequisites
 
-Chaski is distributed as source. There is no `curl | bash` installer, so you can read what you build.
-
-### 1. Install build prerequisites and Rust
-
-On Debian/Ubuntu:
+On **Debian / Ubuntu**:
 
 ```bash
 sudo apt update && sudo apt install -y build-essential pkg-config libpcap-dev curl git
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-. "$HOME/.cargo/env"
-rustc --version   # 1.85 or newer
 ```
 
-On other systems, install `libpcap` development headers and follow [rustup.rs](https://rustup.rs).
-
-### 2. Build and install
+Install Rust (`1.85` or newer) if you don't already have it:
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/chaski.git
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+rustc --version
+```
+
+> On other Linux distributions, install your distro's `libpcap` development headers and `pkg-config` alongside Rust from [rustup.rs](https://rustup.rs).
+
+### 2. Build & Install
+
+```bash
+git clone https://github.com/c4realm/chaski.git
 cd chaski
 cargo install --path . --locked
 ```
 
-This puts `chaski` in `~/.cargo/bin`. Or, to build without installing:
+Or build a standalone release binary without installing:
 
 ```bash
 cargo build --release --locked
 ./target/release/chaski
 ```
 
-Or install straight from GitHub:
+### 3. Enable Packet Capture Without Root *(Optional)*
 
-```bash
-cargo install --git https://github.com/YOUR-USERNAME/chaski --locked
-```
-
-### Upgrading and uninstalling
-
-Chaski never checks for updates over the network. To upgrade, pull the latest source and run `cargo install --path . --locked --force`. To remove it, run `cargo uninstall chaski`. Your history and config live in `~/.chaski`, and you can delete that folder if you want them gone.
-
-## Usage
-
-```bash
-chaski                       # interactive Sentinel TUI (starts on Watchtower)
-chaski --cli                 # one-shot speed test, printed to stdout
-chaski interfaces            # list local network interfaces
-chaski interfaces --json     # machine-readable interface list
-chaski connections           # active connections & process attribution
-chaski connections --listening --json
-chaski monitor               # live local-machine packet monitoring
-chaski monitor --interface eth0 --protocol tcp
-chaski monitor --host 192.168.1.1 --protocol dns
-chaski monitor --duration 10 --max-packets 50 --json
-chaski doctor                # check permissions, libpcap, interfaces, TLS, DB
-chaski doctor --offline --json
-```
-
-### TUI navigation
-
-| Key | Action |
-|---|---|
-| `1`–`7` / `Tab` / `Shift+Tab` | Switch views: Watchtower, Couriers, Scroll, Realm, Watchmen, Performance, Settings |
-| `M` | Start or stop non-promiscuous packet capture |
-| `Space` | Pause or resume live packet/connection display |
-| `/` or `F` | Filter packets (Scroll) or connections (Couriers) |
-| `Enter` | Inspect selected packet (Scroll), pick interface (Realm), or view run details (Performance) |
-| `V` | Temporarily reveal redacted payload bytes for 15 seconds (never persisted) |
-| `L` | Toggle listening-only view (Couriers) |
-| `X` | Clear packet buffer or filter |
-| `C` | Cycle color theme |
-| `P` | Toggle Privacy Mode (masks IP/MAC/network details) |
-| `Q` | Quit |
-
-On the **Performance (`6`)** view, all original speed-test keys remain available (`R` Run, `S` Size, `T` Trends, `G` Server, `D` Delete, `Enter` Details, `Esc` Cancel).
-
-### Linux permissions (no root required)
-
-Chaski should **not** be run as root. Non-promiscuous `AF_PACKET` capture on Linux requires **only `CAP_NET_RAW`** (not `CAP_NET_ADMIN`, because Chaski never enables promiscuous mode or modifies interfaces):
+> [!TIP]
+> **Do not run Chaski with `sudo`.** Non-promiscuous `AF_PACKET` capture on Linux requires **only `CAP_NET_RAW`** — `CAP_NET_ADMIN` is **not** needed because Chaski never enables promiscuous mode or modifies network interfaces.
 
 ```bash
 sudo setcap cap_net_raw+eip "$(which chaski)"
 ```
 
-To further limit who can invoke the capability-enabled binary, you can restrict execution to a dedicated group (for example `chgrp pcap "$(which chaski)" && chmod 750 "$(which chaski)"`).
-
-Without capture capabilities, Chaski degrades gracefully:
-- **Still works unprivileged:** Speed testing, history, diagnostics, interface discovery, `/sys/class/net` inbound/outbound traffic rates, `/proc/net` connection monitoring, process attribution for your own processes, and listener-based indicators.
-- **Requires capabilities:** Live `libpcap` packet capture, decoded packet inspection, DNS wire visibility, and packet-based indicators.
-- **Process attribution limit:** Reading `/proc/<pid>/fd` for sockets owned by other users may show `Unavailable`.
-
-### Common commands
+To further restrict execution to a trusted group:
 
 ```bash
-chaski --cli --size 100            # larger download payload (25, 50 or 100 MB)
-chaski --simple --no-save          # compact output, don't store it
-chaski --json                      # machine-readable output
-chaski --csv                       # CSV output
-chaski --history 10                # show your last 10 saved runs
-chaski --privacy                   # redact network details
-chaski --theme dragonfire          # pick a theme
-chaski --list-servers --country DE # list servers in Germany
-chaski --server <ID_OR_URL>        # test against a specific server
-chaski --doctor                    # diagnose terminal, TLS, DNS, config
+sudo chgrp pcap "$(which chaski)" && sudo chmod 750 "$(which chaski)"
 ```
 
-### All options
+**What works without `CAP_NET_RAW`?**
+| Capability | Unprivileged | With `CAP_NET_RAW` |
+|---|:---:|:---:|
+| Speed tests, latency, history & diagnostics | ✅ | ✅ |
+| Interface discovery & `/sys/class/net` RX/TX rates | ✅ | ✅ |
+| `/proc/net` connections & your own process names | ✅ | ✅ |
+| New listening-socket indicators | ✅ | ✅ |
+| Live packet capture & Packet Detail Inspector | — | ✅ |
+| Plaintext DNS wire visibility & packet indicators | — | ✅ |
 
-| Option | Description |
+> Processes owned by other users may show `Unavailable` when `/proc/<pid>/fd` access is restricted.
+
+### Upgrading & Uninstalling
+
+Chaski never phones home for updates. Pull the latest source and rebuild:
+
+```bash
+git pull && cargo install --path . --locked --force
+```
+
+To uninstall: `cargo uninstall chaski` (local history and config live in `~/.chaski`).
+
+---
+
+## 🚀 Quick Start
+
+```bash
+chaski                                     # Launch the interactive Sentinel TUI
+chaski doctor --offline                    # Verify interfaces, /proc/net, capture perms, DB
+chaski interfaces                          # List local network interfaces
+chaski connections --listening             # Show local listening sockets & owning PIDs
+chaski monitor --interface wlo1            # Live non-promiscuous packet stream
+chaski monitor --protocol dns --host 1.1.1.1
+chaski monitor --duration 10 --max-packets 50 --json
+chaski --cli --no-save                     # One-shot speed test (original Chaski)
+```
+
+### Sample Packet Explanation *(illustrative format)*
+
+```text
+Packet #1042  •  Confirmed
+Direction   : OUT
+Protocol    : TCP
+Source      : 192.168.1.20:52144
+Destination : 142.250.x.x:443
+Length      : 1460 bytes
+TCP Flags   : ACK, PSH
+
+Explanation:
+Your machine sent a TCP packet with flags [ACK, PSH] (1406 payload bytes).
+Port 443 is commonly associated with HTTPS / TLS.
+
+Payload:
+Encrypted or opaque; payload bytes redacted by default.
+```
+
+---
+
+## 🖥 Interactive TUI (7 Views)
+
+Requires a terminal of at least `80×24` (with automatic ASCII fallback when `TERM=dumb` or `--no-unicode` is passed).
+
+| Key | View | Purpose |
+|---|---|---|
+| `1` | **Watchtower** | Live interface, inbound/outbound rate sparklines, packet totals, protocol breakdown, recent DNS, connections & indicators |
+| `2` | **Couriers** | Active TCP/UDP sockets (IPv4/IPv6) with PID/process attribution, filter & listen-only mode |
+| `3` | **The Scroll** | Live packet feed + interactive Packet Detail Inspector & redacted hex/ASCII view |
+| `4` | **The Realm** | Local interfaces, addresses, byte counters, default-route status & interface selector |
+| `5` | **Watchmen** | Explainable security indicators with observation, benign context & investigation steps |
+| `6` | **Performance** | Original Chaski speed-test dashboard, sparklines, server picker & SQLite history |
+| `7` | **Settings** | Theme, Privacy Mode, refresh rate, live redaction toggle & hard-enforced privacy status |
+
+### Controls
+
+| Key | Action |
 |---|---|
-| `--cli` | Run in non-TUI mode and print to stdout |
-| `--simple`, `--csv`, `--json` | Choose a CLI output format (each implies `--cli`) |
-| `--format <FMT>` | `pretty`, `simple`, `json` or `csv` |
-| `-s, --size <MB>` | Download payload: `25`, `50` (default) or `100` |
-| `--server <ID_OR_URL>` | Server ID, name or HTTPS URL (default: Cloudflare) |
-| `--country <COUNTRY>` | Pick a server by country code or name |
-| `--list-servers` | List available servers (supports `--json`) |
-| `--expect-edge <IATA>` | Warn if the edge node differs, for example `BOM` |
-| `-p, --privacy` / `--no-privacy` | Turn Privacy Mode on or off |
-| `--no-save` | Don't save the CLI result to history |
-| `--history [N]` | Print saved runs (default 20, `0` for all) |
-| `--db <PATH>` | Use a different SQLite history file |
-| `--theme <THEME>` | Choose a color theme |
-| `--no-color` / `--color` | Disable or force ANSI colors |
-| `--unicode` / `--no-unicode` | Force Unicode or ASCII-only drawing |
-| `--doctor` | Run diagnostics and exit (`--offline` skips network checks) |
-| `--install-desktop` / `--uninstall-desktop` | Add or remove a Linux menu entry |
-| `--man` | Print the manual page |
-| `-v, --version` | Print the version |
+| `1`–`7` / `Tab` / `Shift+Tab` | Switch views |
+| `M` | Start or stop live non-promiscuous capture |
+| `Space` | Pause or resume live packet and DNS display |
+| `/` or `F` | Filter packets (**Scroll**) or connections (**Couriers**) |
+| `Enter` | Inspect packet (**Scroll**), select interface (**Realm**), or view run details (**Performance**) |
+| `V` | Temporarily reveal in-memory hex preview bytes for **15s** (never persisted; decoded secrets stay redacted) |
+| `L` | Toggle listening sockets only (**Couriers**) |
+| `X` | Clear packet buffer or active filter |
+| `C` | Cycle color theme |
+| `P` | Toggle Privacy Mode (masks IP/MAC/ISP details) |
+| `Q` | Quit cleanly and stop background capture thread |
 
-## Themes
+> On **Performance (`6`)**, all original speed-test shortcuts remain active: `R` Run · `S` Payload size · `T` Speed/Latency trends · `G` Server picker · `D` Delete run · `Enter` Run details · `Esc` Cancel.
 
-| Theme | Mood |
+---
+
+## ⌨ CLI Reference
+
+### Sentinel Subcommands
+
+| Command | Flags | Description |
+|---|---|---|
+| `chaski interfaces` | `--json` | List local network interfaces, types, states, addresses & counters |
+| `chaski connections` | `--protocol`, `--host`, `--state`, `--listening`, `--json` | Show active TCP/UDP sockets & best-effort process attribution |
+| `chaski monitor` | `-i/--interface`, `--protocol`, `--host`, `--duration`, `--max-packets`, `--json` | Stream or capture local-machine traffic (`tcp`, `udp`, `icmp`, `icmp6`, `dns`, `http`, `tls`, `arp`) |
+| `chaski doctor` | `--offline`, `--json` | Audit runtime, terminal, TLS, DNS, DB, config, `/proc/net`, interfaces & capture permissions |
+
+Global flags (`--privacy`, `--no-privacy`, `--db`, `--theme`, `--no-color`, `--color`, `--unicode`, `--no-unicode`) work across all subcommands. In `--json` mode, Chaski emits strictly valid JSON with no decorative banners and exits non-zero (`1`) on errors.
+
+### Speed-Test & Legacy Flags
+
+```bash
+chaski --cli --size 100              # 25, 50 (default), or 100 MB payload
+chaski --simple --no-save            # Compact Ping / Download / Upload output
+chaski --json                        # Machine-readable speed-test result
+chaski --csv                         # CSV row for spreadsheets & cron logs
+chaski --history 10                  # Last 10 saved runs (0 for all)
+chaski --list-servers --country DE   # Browse available servers in Germany
+chaski --server <ID_OR_URL>          # Test against a specific server
+chaski --expect-edge FRA --json      # Warn if Anycast edge drifts from FRA
+chaski --privacy                     # Redact PII across CLI, TUI & JSON
+chaski --theme dragonfire            # Pick a palette
+chaski --man                         # Print roff manual page
+```
+
+---
+
+## 🔬 Protocol Support & Confidence Labels
+
+Every decoded packet carries an explicit confidence tag so inferred metadata is never presented as confirmed fact:
+
+`Confirmed` · `Partial` · `Inferred` · `Unsupported`
+
+| Layer | Protocols & Visible Metadata |
 |---|---|
-| `default` | Royal gold and parchment |
-| `dragonfire` | Ember orange and crimson |
-| `elven-forest` | Deep greens and moss |
-| `dungeon` | Cold stone greys |
-| `catppuccin`, `dracula`, `tokyo-night`, `nord`, `gruvbox`, `solarized-dark`, `solarized-light` | Classic terminal palettes |
+| **L2** | Ethernet (incl. 802.1Q VLAN), ARP, Linux SLL/SLL2, Raw IP, Loopback |
+| **L3** | IPv4 (TTL, proto, total len), IPv6 (hop limit, next header, payload len) |
+| **L4** | TCP (ports, flags, seq/ack/window), UDP (ports, length), ICMP, ICMPv6 |
+| **L7 metadata** | **DNS** (queries/answers, loop-safe compression), **HTTP/1.x** (cleartext metadata only; sensitive headers/query keys redacted), **TLS** (record type, version, SNI, ALPN — *never decrypted*) |
 
-Set one with `--theme`, press `C` in the TUI, or use the `CHASKI_THEME` environment variable.
+### Visibility Limitations
+- **HTTPS/TLS & QUIC/HTTP3** encrypt application payloads — Chaski shows only visible handshake/transport metadata.
+- **DoH, DoT & DNS caches** prevent any passive local monitor from seeing every domain resolved by the host.
 
-## Privacy, capture scope, and limitations
+---
+
+## 🛡 Privacy & Security Model
 
 ### Local-machine only — no promiscuous mode
-Chaski monitors **only traffic visible to the Linux machine running it**.
-- Promiscuous mode is **permanently disabled** (`.promisc(false)`).
-- There is **no** promiscuous-mode toggle, CLI flag, config field, or fallback.
-- Chaski does **not** monitor other devices on your Wi-Fi or Ethernet LAN.
+- Capture is strictly opened with `.promisc(false)` and rejects libpcap pseudo-devices (`any`, `nflog`, `nfqueue`, `dbus-*`, `bluetooth*`, `usbmon*`).
+- There is **no** promiscuous-mode CLI flag, config key, toggle, or hidden fallback.
 
-### Supported protocols & confidence labels
-- **Layer 2:** Ethernet (including 802.1Q VLAN), ARP, Linux SLL/SLL2, Raw IP, Loopback.
-- **Layer 3:** IPv4, IPv6.
-- **Layer 4:** TCP (ports, flags, seq/ack/window), UDP, ICMP, ICMPv6.
-- **Layer 7 metadata:** DNS (queries, answers, compression loop protection), cleartext HTTP/1.x metadata (sensitive headers/query keys redacted), TLS handshake metadata (version, SNI, ALPN — never decrypted).
-- Every packet is tagged as `Confirmed`, `Partial`, `Inferred`, or `Unsupported`.
+### Built-in Safeguards
+- **Zero payload persistence:** packet payloads are never written to disk; no `.pcap` / `.pcapng` files are created automatically.
+- **Redacted by default:** `Authorization`, `Cookie`, `Set-Cookie`, API keys, bearer tokens, sensitive URL query parameters, and hex-dump payload bytes are masked automatically.
+- **Bounded memory:** fixed `sync_channel(1024)` queue with dropped-packet counters, 2048 B snaplen, 256 B max hex preview, and capped ring buffers (`max_events`, DNS events, indicators).
+- **Terminal-injection defense:** strips ANSI/CSI/OSC/DCS escape sequences, C0/C1 controls, and Unicode bidi overrides from packet data, DNS labels, and process names.
+- **Strict BPF validation:** filter expressions accept only allowlisted protocol keywords and validated IPv4/IPv6 addresses.
+- **Zero telemetry, zero update checks, zero external threat intel:** indicators rely solely on local observations and never call an IP address malicious.
+- **Opt-in IP lookup only:** `ipinfo.io` fallback runs only if `CHASKI_LOOKUP_IP=1`.
+- **Memory safety:** `#![forbid(unsafe_code)]` enforced on Chaski's own code.
 
-### Encryption & visibility limitations
-- HTTPS/TLS and QUIC/HTTP3 encrypt application payloads — Chaski cannot inspect encrypted content.
-- DNS-over-HTTPS (DoH), DNS-over-TLS (DoT), and OS/browser DNS caches prevent Chaski from seeing every domain your machine visits.
+**External connections (speed testing only):**
 
-### Privacy guarantees
-- **No automatic payload persistence:** packet payloads are never written to disk.
-- **No automatic PCAP generation:** Chaski does not record packet capture files.
-- **Redacted by default:** sensitive HTTP headers (`Authorization`, `Cookie`, `Set-Cookie`, API keys, tokens), sensitive query parameters, and payload bytes are redacted by default. A temporary 15-second in-memory hex preview reveal (`V`) is available inside The Scroll; decoded headers/query parameters remain redacted and nothing is written to disk.
-- **Bounded memory:** capture uses a fixed `sync_channel(1024)` and ring buffers with dropped-packet counters.
-- **No update checks & no telemetry:** speed-test history is stored locally in `~/.chaski/history.db`.
-- **No third-party IP lookup by default:** the `ipinfo.io` fallback runs only if `CHASKI_LOOKUP_IP=1`.
-- **No external threat-intelligence lookups:** security indicators rely strictly on local observations and never label an IP address malicious.
-- **Privacy Mode** (`--privacy` or `P`) masks IPs, MACs, and ISP details across TUI, CLI, and JSON output.
-- **`#![forbid(unsafe_code)]`** is enforced for Chaski's own code.
-
-**What it does connect to:**
-
-| Service | Why |
+| Service | Purpose |
 |---|---|
-| Cloudflare speed servers (default) | Ping, download and upload tests |
-| LibreSpeed server list and servers | Only if you pick them |
-| postman-echo.com | Upload sink used for some LibreSpeed servers |
+| Cloudflare speed servers (`speed.cloudflare.com`) | Default ping, download & upload tests |
+| LibreSpeed directory & selected servers | Only when explicitly chosen |
+| `postman-echo.com` | Upload sink for certain static HTTP servers |
 
-## Files and environment variables
+---
 
-| Path | Contents |
-|---|---|
-| `~/.chaski/history.db` | Saved test results (SQLite) |
-| `~/.chaski/config.json` | Optional defaults |
+## ⚙ Configuration
+
+Optional JSON defaults live at `~/.chaski/config.json` (override with `CHASKI_CONFIG`).
+Precedence: **CLI flags > environment variables > config file > auto-detect > defaults**.
+
+```json
+{
+  "size": 50,
+  "theme": "default",
+  "privacy": false,
+  "monitor_interface": "auto",
+  "refresh_interval_ms": 1000,
+  "max_events": 1000,
+  "redact_sensitive": true,
+  "persist_packet_payloads": false
+}
+```
+
+> Setting `"persist_packet_payloads": true` is rejected with a warning — Chaski never persists packet payloads.
+
+### Environment Variables
 
 | Variable | Effect |
 |---|---|
-| `CHASKI_CONFIG` | Use a different config file |
-| `CHASKI_THEME` | Set the color theme |
-| `CHASKI_NO_UNICODE=1` | Force ASCII output |
-| `CHASKI_LOOKUP_IP=1` | Allow the ipinfo.io lookup |
-| `NO_COLOR` | Disable colors |
+| `CHASKI_CONFIG` | Path to an alternate `config.json` |
+| `CHASKI_THEME` | Default color theme |
+| `CHASKI_NO_UNICODE=1` | Force ASCII-only drawing |
+| `CHASKI_LOOKUP_IP=1` | Opt in to `ipinfo.io` fallback lookup |
+| `NO_COLOR` | Disable ANSI colors |
 
-## Development
+---
+
+## 🎨 Themes
+
+| Theme | Palette |
+|---|---|
+| `default` | Antique gold, crimson & warm parchment *(The Network Sentinel)* |
+| `dragonfire` | Ember orange & crimson |
+| `elven-forest` | Deep greens & moss |
+| `dungeon` | Cold stone greys |
+| `catppuccin` · `dracula` · `tokyo-night` · `nord` · `gruvbox` · `solarized-dark` · `solarized-light` | Classic terminal favorites |
+
+Cycle themes anytime in the TUI with **`C`**, or pass `--theme <name>`.
+
+---
+
+## 🧪 Development & Verification
 
 ```bash
+cargo fmt --check
+cargo check --offline
+cargo test --offline
+cargo clippy --offline --all-targets --all-features -- -D warnings
 cargo build --release --locked
-cargo test --release
-cargo install cargo-audit && cargo audit   # check dependencies for advisories
+cargo install cargo-audit && cargo audit   # run online to check advisories
 ```
 
-Issues and pull requests are welcome. When reporting a bug, include the output of `chaski --version` and `chaski --doctor`, with `--privacy` on if you paste it publicly.
+### Project Status
 
-## Credits and license
+| Area | Status |
+|---|---|
+| Unit & CLI integration suite | Passing (44 unit + 2 integration tests) |
+| Clippy (`--all-targets --all-features -D warnings`) | Passing |
+| Formatting (`cargo fmt --check`) | Passing |
+| Linux (Debian/Ubuntu) | Primary platform |
+| Live packet capture | Requires `CAP_NET_RAW` on the host binary |
+| macOS / Windows | Speed-test legacy code inherited; Sentinel monitoring targets Linux |
 
-Chaski is a fork of [**blip**](https://github.com/picogeeks/blip) by Soumitri Pattnaik ([picogeeks](https://picogeeks.com)). The speed-test engine is his work, and this project adds the medieval theme and a stricter privacy posture on top of it. Thank you for releasing it openly.
+Bug reports and pull requests are welcome! Include `chaski --version` and `chaski doctor --offline` (add `--privacy` before sharing publicly).
 
-Released under the [MIT License](LICENSE). The original copyright notice is preserved.
+---
+
+## 📜 Credits & License
+
+<p align="center">
+  <img src="assets/chaski-logo.png" alt="Chaski Sentinel Emblem" width="260" />
+</p>
+
+Chaski is a fork of [**blip**](https://github.com/picogeeks/blip) by Soumitri Pattnaik ([picogeeks](https://picogeeks.com)), whose speed-test engine forms the Performance pillar of this project. Thank you for releasing it under the MIT License.
+
+Released under the [MIT License](LICENSE) — original copyright notices preserved.
