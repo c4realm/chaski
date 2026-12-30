@@ -23,6 +23,7 @@ use crate::constants::{
 };
 use crate::engine::{SpeedTestRunner, TestError, TestPhase, TestResult};
 use crate::history::{DelayMetrics, HistoryRow, HistoryStore};
+use crate::sentinel_tui::{SentinelState, SentinelTab};
 use crate::servers::{
     default_servers_cache_path, filter_servers, load_server_catalog_with_custom, resolve_server,
     ServerSpec,
@@ -84,6 +85,7 @@ pub struct ChaskiTuiApp {
     server_filter: String,
     server_selected_idx: usize,
     server_scroll: usize,
+    sentinel: SentinelState,
 }
 
 impl ChaskiTuiApp {
@@ -98,15 +100,16 @@ impl ChaskiTuiApp {
         explicit: ExplicitPrefs,
         server: ServerSpec,
         custom_servers: Vec<CustomServerEntry>,
+        monitor_interface: String,
+        refresh_interval_ms: u64,
+        max_events: usize,
+        redact_sensitive: bool,
     ) -> rusqlite::Result<Self> {
         let store = HistoryStore::open(&db_path)?;
         let rows = store.fetch_all().unwrap_or_default();
         let runner = SpeedTestRunner::new();
-        let servers_catalog = load_server_catalog_with_custom(
-            &default_servers_cache_path(),
-            false,
-            &custom_servers,
-        );
+        let servers_catalog =
+            load_server_catalog_with_custom(&default_servers_cache_path(), false, &custom_servers);
 
         let size_idx = if !explicit.size {
             store
@@ -156,11 +159,8 @@ impl ChaskiTuiApp {
         let (srv_tx, srv_rx) = mpsc::channel();
         let custom_bg = custom_servers;
         std::thread::spawn(move || {
-            let list = load_server_catalog_with_custom(
-                &default_servers_cache_path(),
-                true,
-                &custom_bg,
-            );
+            let list =
+                load_server_catalog_with_custom(&default_servers_cache_path(), true, &custom_bg);
             let _ = srv_tx.send(list);
         });
 
@@ -209,6 +209,12 @@ impl ChaskiTuiApp {
             server_filter: String::new(),
             server_selected_idx: 0,
             server_scroll: 0,
+            sentinel: SentinelState::new(
+                &monitor_interface,
+                max_events,
+                refresh_interval_ms,
+                redact_sensitive,
+            ),
         })
     }
 
@@ -259,6 +265,7 @@ impl ChaskiTuiApp {
     }
 
     fn poll_background(&mut self, term_w: u16, term_h: u16) {
+        self.sentinel.tick();
         if let Some(ref rx) = self.test_rx {
             if let Ok(res) = rx.try_recv() {
                 self.testing = false;
@@ -356,6 +363,33 @@ impl ChaskiTuiApp {
     }
 
     fn handle_key(&mut self, code: KeyCode) -> bool {
+        if self.sentinel.active_tab != SentinelTab::Performance {
+            if !self.sentinel.editing_filter && !self.sentinel.packet_detail_open {
+                match code {
+                    KeyCode::Char('p' | 'P') => {
+                        self.privacy = !self.privacy;
+                        let _ = self
+                            .store
+                            .set_pref("privacy", if self.privacy { "true" } else { "false" });
+                        self.sentinel.set_notice(if self.privacy {
+                            "Privacy Mode enabled (addresses masked)"
+                        } else {
+                            "Privacy Mode disabled"
+                        });
+                        return false;
+                    }
+                    KeyCode::Char('c' | 'C') => {
+                        self.theme = next_theme(&self.theme).to_string();
+                        let _ = self.store.set_pref("theme", &self.theme);
+                        self.sentinel.set_notice(format!("Theme: {}", self.theme));
+                        return false;
+                    }
+                    _ => {}
+                }
+            }
+            return self.sentinel.handle_key(code);
+        }
+
         if self.modal == ModalKind::Detail {
             match code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'Q' | 'c' | 'C') => {
@@ -455,10 +489,8 @@ impl ChaskiTuiApp {
                                 st.colo_code = self.server.country.clone();
                                 st.colo_display = self.server.colo_label();
                             }
-                            st.status = format!(
-                                "Server: {} ({})",
-                                self.server.name, self.server.country
-                            );
+                            st.status =
+                                format!("Server: {} ({})", self.server.name, self.server.country);
                         }
                         self.modal = ModalKind::None;
                     }
@@ -475,6 +507,43 @@ impl ChaskiTuiApp {
 
         match code {
             KeyCode::Char('q' | 'Q') => return true,
+            KeyCode::Char('1') => {
+                self.sentinel.active_tab = SentinelTab::Watchtower;
+                return false;
+            }
+            KeyCode::Char('2') => {
+                self.sentinel.active_tab = SentinelTab::Couriers;
+                return false;
+            }
+            KeyCode::Char('3') => {
+                self.sentinel.active_tab = SentinelTab::Scroll;
+                return false;
+            }
+            KeyCode::Char('4') => {
+                self.sentinel.active_tab = SentinelTab::Realm;
+                self.sentinel.engine.refresh_interfaces();
+                return false;
+            }
+            KeyCode::Char('5') => {
+                self.sentinel.active_tab = SentinelTab::Watchmen;
+                return false;
+            }
+            KeyCode::Char('6') => {
+                self.sentinel.active_tab = SentinelTab::Performance;
+                return false;
+            }
+            KeyCode::Char('7') => {
+                self.sentinel.active_tab = SentinelTab::Settings;
+                return false;
+            }
+            KeyCode::Tab => {
+                self.sentinel.active_tab = self.sentinel.active_tab.next();
+                return false;
+            }
+            KeyCode::BackTab => {
+                self.sentinel.active_tab = self.sentinel.active_tab.prev();
+                return false;
+            }
             KeyCode::Esc => {
                 if self.testing {
                     self.runner.cancel();
@@ -573,7 +642,8 @@ impl ChaskiTuiApp {
                         self.modal = ModalKind::Update;
                     } else if let Some(ref latest) = info.latest {
                         if let Ok(mut st) = self.runner.state.lock() {
-                            st.status = format!("chaski v{VERSION} is up to date (latest {latest})");
+                            st.status =
+                                format!("chaski v{VERSION} is up to date (latest {latest})");
                         }
                     } else if let Ok(mut st) = self.runner.state.lock() {
                         st.status = format!(
@@ -745,13 +815,35 @@ impl ChaskiTuiApp {
         }
 
         let st = self.runner.snapshot();
-        let margin = if area.width < 84 { 1u16 } else { 2u16 };
-        let top_pad = if area.height < 26 { 0u16 } else { 1u16 };
+        let tab_bar_area = Rect::new(area.x, area.y, area.width, 1);
+        self.sentinel
+            .render_tab_bar(f, tab_bar_area, &colors, self.privacy);
+
+        let body_area = Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        );
+        if self.sentinel.active_tab != SentinelTab::Performance {
+            self.sentinel.render_active_tab(
+                f,
+                body_area,
+                &colors,
+                border_type,
+                self.privacy,
+                &self.theme,
+            );
+            return;
+        }
+
+        let margin = if body_area.width < 84 { 1u16 } else { 2u16 };
+        let top_pad = if body_area.height < 26 { 0u16 } else { 1u16 };
         let inner = Rect::new(
-            area.x + margin,
-            area.y,
-            area.width.saturating_sub(margin * 2),
-            area.height,
+            body_area.x + margin,
+            body_area.y,
+            body_area.width.saturating_sub(margin * 2),
+            body_area.height,
         );
 
         let bar_height = if area.height >= 30 { 3 } else { 2 };
@@ -1585,7 +1677,9 @@ impl ChaskiTuiApp {
                     Span::styled(loss_txt, Style::default().fg(loss_col)),
                 ])
             } else if let Some(samples) = live_samples {
-                let max_cells = (cols[idx * 2].width as usize).saturating_sub(6).clamp(6, 18);
+                let max_cells = (cols[idx * 2].width as usize)
+                    .saturating_sub(6)
+                    .clamp(6, 18);
                 let per_cell = if use_unicode() { 2 } else { 1 };
                 let take_n = max_cells * per_cell;
                 let slice = if samples.len() > take_n {
@@ -1933,11 +2027,7 @@ impl ChaskiTuiApp {
             ];
 
             let disp_dt = if let Some((d, t)) = row.tested_at.split_once(' ') {
-                let short_d = if compact && d.len() >= 10 {
-                    &d[5..]
-                } else {
-                    d
-                };
+                let short_d = if compact && d.len() >= 10 { &d[5..] } else { d };
                 format!("{short_d} {t}  ")
             } else {
                 format!("{:<16}  ", row.tested_at)
@@ -1956,7 +2046,10 @@ impl ChaskiTuiApp {
                     style_cell(colors.muted, false),
                 ));
                 if self.privacy {
-                    cols_data.push((format!("{:<22}  ", "░░░░░░░░░░░░"), style_cell(colors.warn, false)));
+                    cols_data.push((
+                        format!("{:<22}  ", "░░░░░░░░░░░░"),
+                        style_cell(colors.warn, false),
+                    ));
                 } else {
                     let (srv_name, _) = self.server_display_parts(&row.server);
                     let name_fit = if srv_name.chars().count() > 22 {
@@ -2026,57 +2119,59 @@ impl ChaskiTuiApp {
         // Bottom preview bar inside history box
         if show_preview {
             if let Some(sel) = self.rows.get(self.selected_idx) {
-            let (ci, cv) = split_legacy_iface_vpn(&sel.iface, &sel.vpn);
-            let sep = Span::styled(to_ascii(" • "), Style::default().fg(colors.muted));
-            let mut preview_spans = vec![Span::styled(
-                "Selected: ",
-                Style::default().fg(colors.muted),
-            )];
-            if self.privacy {
-                preview_spans.push(Span::styled(
-                    "░░░░░░░░░░░░",
-                    Style::default().fg(colors.warn),
-                ));
-                preview_spans.push(sep.clone());
-                preview_spans.push(Span::styled(
-                    "░░░ (░░░░░░░░░░)",
-                    Style::default().fg(colors.warn),
-                ));
-                preview_spans.push(sep.clone());
-                preview_spans.push(Span::styled(
-                    to_ascii(&mask_iface(&ci)),
-                    Style::default().fg(colors.accent),
-                ));
-                if !cv.is_empty() {
-                    preview_spans.push(sep);
-                    preview_spans.push(Span::styled("VPN: ", Style::default().fg(colors.muted)));
-                    preview_spans.push(Span::styled("░░░", Style::default().fg(colors.warn)));
+                let (ci, cv) = split_legacy_iface_vpn(&sel.iface, &sel.vpn);
+                let sep = Span::styled(to_ascii(" • "), Style::default().fg(colors.muted));
+                let mut preview_spans = vec![Span::styled(
+                    "Selected: ",
+                    Style::default().fg(colors.muted),
+                )];
+                if self.privacy {
+                    preview_spans.push(Span::styled(
+                        "░░░░░░░░░░░░",
+                        Style::default().fg(colors.warn),
+                    ));
+                    preview_spans.push(sep.clone());
+                    preview_spans.push(Span::styled(
+                        "░░░ (░░░░░░░░░░)",
+                        Style::default().fg(colors.warn),
+                    ));
+                    preview_spans.push(sep.clone());
+                    preview_spans.push(Span::styled(
+                        to_ascii(&mask_iface(&ci)),
+                        Style::default().fg(colors.accent),
+                    ));
+                    if !cv.is_empty() {
+                        preview_spans.push(sep);
+                        preview_spans
+                            .push(Span::styled("VPN: ", Style::default().fg(colors.muted)));
+                        preview_spans.push(Span::styled("░░░", Style::default().fg(colors.warn)));
+                    }
+                } else {
+                    preview_spans.push(Span::styled(
+                        sel.isp.clone(),
+                        Style::default().fg(colors.white),
+                    ));
+                    preview_spans.push(sep.clone());
+                    preview_spans.push(Span::styled(
+                        to_ascii(&format_edge_node(&sel.edge, false)),
+                        Style::default().fg(colors.accent),
+                    ));
+                    preview_spans.push(sep.clone());
+                    preview_spans.push(Span::styled(
+                        to_ascii(&ci),
+                        Style::default().fg(colors.accent),
+                    ));
+                    if !cv.is_empty() {
+                        preview_spans.push(sep);
+                        preview_spans
+                            .push(Span::styled("VPN: ", Style::default().fg(colors.muted)));
+                        preview_spans.push(Span::styled(cv, Style::default().fg(colors.accent)));
+                    }
                 }
-            } else {
-                preview_spans.push(Span::styled(
-                    sel.isp.clone(),
-                    Style::default().fg(colors.white),
-                ));
-                preview_spans.push(sep.clone());
-                preview_spans.push(Span::styled(
-                    to_ascii(&format_edge_node(&sel.edge, false)),
-                    Style::default().fg(colors.accent),
-                ));
-                preview_spans.push(sep.clone());
-                preview_spans.push(Span::styled(
-                    to_ascii(&ci),
-                    Style::default().fg(colors.accent),
-                ));
-                if !cv.is_empty() {
-                    preview_spans.push(sep);
-                    preview_spans.push(Span::styled("VPN: ", Style::default().fg(colors.muted)));
-                    preview_spans.push(Span::styled(cv, Style::default().fg(colors.accent)));
-                }
-            }
-            f.render_widget(
-                Paragraph::new(Line::from(preview_spans)),
-                Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
-            );
+                f.render_widget(
+                    Paragraph::new(Line::from(preview_spans)),
+                    Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+                );
             }
         }
     }
@@ -2244,7 +2339,9 @@ impl ChaskiTuiApp {
         };
 
         let lat_detail = match (row.ping_min_ms, row.ping_max_ms) {
-            (Some(min), Some(max)) => format!("{:.1} ms (min {min:.1} / max {max:.1})", row.ping_ms),
+            (Some(min), Some(max)) => {
+                format!("{:.1} ms (min {min:.1} / max {max:.1})", row.ping_ms)
+            }
             _ => format!("{:.1} ms", row.ping_ms),
         };
         let jit_detail = row
@@ -2565,6 +2662,10 @@ pub fn run_tui(
     explicit: ExplicitPrefs,
     server: ServerSpec,
     custom_servers: Vec<CustomServerEntry>,
+    monitor_interface: String,
+    refresh_interval_ms: u64,
+    max_events: usize,
+    redact_sensitive: bool,
 ) -> io::Result<i32> {
     let mut app = ChaskiTuiApp::new(
         db_path,
@@ -2576,6 +2677,10 @@ pub fn run_tui(
         explicit,
         server,
         custom_servers,
+        monitor_interface,
+        refresh_interval_ms,
+        max_events,
+        redact_sensitive,
     )
     .map_err(|e| io::Error::other(e.to_string()))?;
 
@@ -2603,6 +2708,7 @@ pub fn run_tui(
         Ok(())
     })();
 
+    app.sentinel.shutdown();
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;

@@ -92,3 +92,61 @@ fn test_cli_subprocess_modes() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+#[test]
+fn test_sentinel_cli_subprocess_modes() {
+    let bin = env!("CARGO_BIN_EXE_chaski");
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("sentinel_test.db");
+
+    // Sentinel subcommands: JSON output must be valid, banner-free, and non-promiscuous
+    let out = std::process::Command::new(bin)
+        .args(["interfaces", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let ifaces: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ifaces["ok"], true);
+    assert_eq!(ifaces["promiscuous_mode"], false);
+
+    let out = std::process::Command::new(bin)
+        .args(["connections", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let conns: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(conns["ok"], true);
+    assert!(conns["connections"].is_array());
+
+    let out = std::process::Command::new(bin)
+        .args(["doctor", "--offline", "--json", "--db"])
+        .arg(&db_path)
+        .env_remove("CHASKI_CONFIG")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let sdoc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(sdoc["ok"], true);
+
+    // Ensure no promiscuous flag exists anywhere in CLI
+    let out = std::process::Command::new(bin)
+        .args(["monitor", "--promisc"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let out = std::process::Command::new(bin)
+        .args(["monitor", "--promiscuous"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // Invalid protocol/host filters must fail cleanly with valid JSON in --json mode
+    let out = std::process::Command::new(bin)
+        .args(["monitor", "--protocol", "invalidproto", "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err_doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(err_doc["ok"], false);
+    assert_eq!(err_doc["error_kind"], "invalid_filter");
+}

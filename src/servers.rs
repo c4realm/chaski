@@ -200,11 +200,7 @@ pub fn parse_librespeed_json(raw: &str) -> Vec<ServerSpec> {
             .unwrap_or("librespeed")
             .to_string();
 
-        let name = item
-            .name
-            .unwrap_or_else(|| host.clone())
-            .trim()
-            .to_string();
+        let name = item.name.unwrap_or_else(|| host.clone()).trim().to_string();
         let country = item
             .country
             .as_deref()

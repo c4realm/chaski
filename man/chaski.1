@@ -1,9 +1,31 @@
 .TH CHASKI 1 "2026-12-20" "chaski @VERSION@" "User Commands"
 .SH NAME
-chaski \- fast, self-contained terminal bandwidth & latency monitor
+chaski \- Chaski, The Network Sentinel (performance & local security visibility)
 .SH SYNOPSIS
 .B chaski
 .RI [ OPTIONS ]
+.br
+.B chaski interfaces
+.RB [ \-\-json ]
+.br
+.B chaski connections
+.RB [ \-\-protocol " " \fIPROTO\fR ]
+.RB [ \-\-host " " \fIQUERY\fR ]
+.RB [ \-\-state " " \fISTATE\fR ]
+.RB [ \-\-listening ]
+.RB [ \-\-json ]
+.br
+.B chaski monitor
+.RB [ \-i " " \fIIFACE\fR ]
+.RB [ \-\-protocol " " \fIPROTO\fR ]
+.RB [ \-\-host " " \fIIP\fR ]
+.RB [ \-\-duration " " \fISECS\fR ]
+.RB [ \-\-max\-packets " " \fIN\fR ]
+.RB [ \-\-json ]
+.br
+.B chaski doctor
+.RB [ \-\-offline ]
+.RB [ \-\-json ]
 .SH DESCRIPTION
 .B chaski
 is a terminal user interface (TUI) and command-line internet speed test and
@@ -177,6 +199,17 @@ application menu entry and exit.
 Remove the Linux
 .I .desktop
 application menu entry and exit.
+.SH SENTINEL MONITORING & PRIVACY
+Chaski monitors traffic visible to the local Linux machine only.
+Promiscuous mode is permanently disabled with no flag, toggle, or config option.
+Packet payloads are never persisted to disk, no PCAP files are created
+automatically, and sensitive headers and payload bytes are redacted by default.
+To capture packets without running as root, grant only \fBCAP_NET_RAW\fR
+(\fBCAP_NET_ADMIN\fR is not required because promiscuous mode is never used):
+.PP
+.RS
+sudo setcap cap_net_raw+eip "$(which chaski)"
+.RE
 .SH TUI KEYBINDINGS
 The interactive TUI requires a terminal of at least
 .B 80x24
@@ -245,6 +278,16 @@ Supported keys:
 .BR theme " (theme name),"
 .BR server " (server name, host, ID, or URL),"
 .BR country " (country code or name),"
+.B monitor_interface
+(default: \fB"auto"\fR),
+.B refresh_interval_ms
+(250\-10000),
+.B max_events
+(50\-5000),
+.B redact_sensitive
+(boolean, default \fBtrue\fR),
+.B persist_packet_payloads
+(must be \fBfalse\fR),
 and
 .BR servers " (array of custom server objects)."
 Unknown or invalid keys are reported on standard error and ignored.

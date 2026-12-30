@@ -274,49 +274,52 @@ impl SpeedTestRunner {
             }
         }
 
-        if let Some(Ok(resp)) = ip_lookup_opted_in().then(|| agent.get("https://ipinfo.io/json").call()) {
-            if resp.status() == 200 {
-                if let Ok(data) = resp.into_json::<serde_json::Value>() {
-                    let org = data
-                        .get("org")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Unknown ISP");
-                    let (asn_str, isp) = if org.starts_with("AS") && org.contains(' ') {
-                        let mut parts = org.splitn(2, ' ');
-                        (
-                            parts.next().unwrap_or("").to_string(),
-                            parts.next().unwrap_or(org).to_string(),
-                        )
-                    } else {
-                        (String::new(), org.to_string())
-                    };
-                    let loc_parts: Vec<&str> = ["city", "region", "country"]
-                        .iter()
-                        .filter_map(|k| data.get(*k).and_then(|v| v.as_str()))
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    let location = if loc_parts.is_empty() {
-                        "Unknown".to_string()
-                    } else {
-                        loc_parts.join(", ")
-                    };
-                    let (colo_code, colo_disp) =
-                        parse_colo_info(Some(&serde_json::Value::String("Fallback".to_string())));
-                    let ip = data
-                        .get("ip")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Unknown")
-                        .to_string();
+        if ip_lookup_opted_in() {
+            if let Ok(resp) = agent.get("https://ipinfo.io/json").call() {
+                if resp.status() == 200 {
+                    if let Ok(data) = resp.into_json::<serde_json::Value>() {
+                        let org = data
+                            .get("org")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Unknown ISP");
+                        let (asn_str, isp) = if org.starts_with("AS") && org.contains(' ') {
+                            let mut parts = org.splitn(2, ' ');
+                            (
+                                parts.next().unwrap_or("").to_string(),
+                                parts.next().unwrap_or(org).to_string(),
+                            )
+                        } else {
+                            (String::new(), org.to_string())
+                        };
+                        let loc_parts: Vec<&str> = ["city", "region", "country"]
+                            .iter()
+                            .filter_map(|k| data.get(*k).and_then(|v| v.as_str()))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        let location = if loc_parts.is_empty() {
+                            "Unknown".to_string()
+                        } else {
+                            loc_parts.join(", ")
+                        };
+                        let (colo_code, colo_disp) = parse_colo_info(Some(
+                            &serde_json::Value::String("Fallback".to_string()),
+                        ));
+                        let ip = data
+                            .get("ip")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Unknown")
+                            .to_string();
 
-                    let mut st = self.state.lock().unwrap();
-                    st.isp = isp;
-                    st.asn = asn_str;
-                    st.location = location;
-                    st.ip = ip;
-                    st.colo_code = colo_code;
-                    st.colo_display = colo_disp;
-                    st.tls_version = "TLS 1.3".to_string();
-                    return;
+                        let mut st = self.state.lock().unwrap();
+                        st.isp = isp;
+                        st.asn = asn_str;
+                        st.location = location;
+                        st.ip = ip;
+                        st.colo_code = colo_code;
+                        st.colo_display = colo_disp;
+                        st.tls_version = "TLS 1.3".to_string();
+                        return;
+                    }
                 }
             }
         }
@@ -458,8 +461,8 @@ impl SpeedTestRunner {
         // Option C: Prefer OS `ping` ICMP packet loss (true wire-level loss), falling back to HTTP probe loss.
         let (packet_loss_pct, loss_source) = if self.is_cancelled() {
             return Err(TestError::Cancelled);
-        } else if let Some(host) = extract_ping_host(&server.host)
-            .or_else(|| extract_ping_host(&server.ping_url))
+        } else if let Some(host) =
+            extract_ping_host(&server.host).or_else(|| extract_ping_host(&server.ping_url))
         {
             {
                 let mut st = self.state.lock().unwrap();
@@ -493,14 +496,20 @@ impl SpeedTestRunner {
             ),
             ProviderKind::LibreSpeed => {
                 let ck = (down_bytes / 1_000_000).clamp(1, 100);
-                let sep = if server.down_url.contains('?') { '&' } else { '?' };
+                let sep = if server.down_url.contains('?') {
+                    '&'
+                } else {
+                    '?'
+                };
                 (
                     format!("{}{}ckSize={ck}", server.down_url, sep),
                     down_bytes,
                     false,
                 )
             }
-            ProviderKind::StaticHttp => (server.down_url.clone(), down_bytes.min(100_000_000), true),
+            ProviderKind::StaticHttp => {
+                (server.down_url.clone(), down_bytes.min(100_000_000), true)
+            }
         };
 
         {
@@ -939,10 +948,7 @@ pub fn parse_windows_netsh_interfaces(output: &str) -> (String, Option<String>) 
 
     for line in output.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with("Admin State")
-            || trimmed.starts_with("---")
-        {
+        if trimmed.is_empty() || trimmed.starts_with("Admin State") || trimmed.starts_with("---") {
             continue;
         }
         let cols: Vec<&str> = trimmed.split_whitespace().collect();
@@ -1124,9 +1130,15 @@ impl LoadedLatencyProbe {
             while !stop_bg.load(Ordering::Relaxed) && !runner.is_cancelled() {
                 let t0 = Instant::now();
                 let req = match provider {
-                    ProviderKind::Cloudflare => SpeedTestRunner::apply_browser_headers(ag.get(&ping_url)),
-                    ProviderKind::LibreSpeed => ag.get(&ping_url).set("User-Agent", USER_AGENT_BROWSER),
-                    ProviderKind::StaticHttp => ag.head(&ping_url).set("User-Agent", USER_AGENT_BROWSER),
+                    ProviderKind::Cloudflare => {
+                        SpeedTestRunner::apply_browser_headers(ag.get(&ping_url))
+                    }
+                    ProviderKind::LibreSpeed => {
+                        ag.get(&ping_url).set("User-Agent", USER_AGENT_BROWSER)
+                    }
+                    ProviderKind::StaticHttp => {
+                        ag.head(&ping_url).set("User-Agent", USER_AGENT_BROWSER)
+                    }
                 };
                 if let Ok(resp) = req.call() {
                     let _ = std::io::copy(&mut resp.into_reader(), &mut std::io::sink());

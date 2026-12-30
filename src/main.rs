@@ -5,6 +5,10 @@ mod constants;
 mod doctor;
 mod engine;
 mod history;
+mod monitoring;
+mod security;
+mod sentinel_cli;
+mod sentinel_tui;
 mod servers;
 mod theme;
 mod tui;
@@ -15,11 +19,12 @@ use clap::Parser;
 use crate::cli::{
     render_man_page, resolve_cli_format, run_cli_check_update, run_cli_history,
     run_cli_list_servers, run_cli_test, run_install_desktop, run_uninstall_desktop, CliArgs,
-    OutputFormat,
+    OutputFormat, SentinelCommand,
 };
 use crate::config::{load_config, resolve_settings, CliOverrides, THEME_ENV};
 use crate::constants::{set_unicode, size_preset_for_mb};
 use crate::doctor::run_doctor;
+use crate::sentinel_cli::{run_cli_connections, run_cli_interfaces, run_cli_monitor};
 use crate::servers::{
     default_servers_cache_path, load_server_catalog_with_custom, resolve_server, ServerSpec,
 };
@@ -91,6 +96,61 @@ fn main() {
     let preset_idx = size_preset_for_mb(settings.size);
 
     let as_json = args.json || args.format == Some(OutputFormat::Json);
+
+    if let Some(cmd) = args.command {
+        let code = match cmd {
+            SentinelCommand::Interfaces { json } => run_cli_interfaces(
+                json || as_json,
+                settings.privacy,
+                settings.no_color,
+                &settings.theme,
+            ),
+            SentinelCommand::Monitor {
+                interface,
+                protocol,
+                host,
+                duration,
+                max_packets,
+                json,
+            } => run_cli_monitor(
+                interface.as_deref().or(Some(&settings.monitor_interface)),
+                protocol.as_deref(),
+                host.as_deref(),
+                duration,
+                max_packets,
+                settings.privacy,
+                settings.redact_sensitive,
+                json || as_json,
+                settings.no_color,
+                &settings.theme,
+            ),
+            SentinelCommand::Connections {
+                protocol,
+                host,
+                state,
+                listening,
+                json,
+            } => run_cli_connections(
+                protocol.as_deref(),
+                host.as_deref(),
+                state.as_deref(),
+                listening,
+                settings.privacy,
+                json || as_json,
+                settings.no_color,
+                &settings.theme,
+            ),
+            SentinelCommand::Doctor { offline, json } => run_doctor(
+                &settings.db,
+                &config,
+                &config_issues,
+                offline || args.offline,
+                json || as_json,
+                settings.no_color,
+            ),
+        };
+        std::process::exit(code);
+    }
 
     if args.doctor {
         let code = run_doctor(
@@ -212,6 +272,10 @@ fn main() {
         explicit,
         selected_server,
         config.servers,
+        settings.monitor_interface,
+        settings.refresh_interval_ms,
+        settings.max_events,
+        settings.redact_sensitive,
     ) {
         Ok(code) => std::process::exit(code),
         Err(e) => {

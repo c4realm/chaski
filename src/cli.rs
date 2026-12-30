@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use chrono::Local;
-use clap::{ArgAction, Parser, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
 use crate::constants::{
@@ -28,14 +28,75 @@ pub enum OutputFormat {
     Csv,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum SentinelCommand {
+    /// List network interfaces available to this local machine
+    Interfaces {
+        /// Output valid JSON without decorative banners
+        #[arg(long = "json")]
+        json: bool,
+    },
+    /// Monitor live local-machine traffic (non-promiscuous)
+    Monitor {
+        /// Local network interface (default: auto)
+        #[arg(short = 'i', long = "interface", value_name = "IFACE")]
+        interface: Option<String>,
+        /// Filter protocol: tcp, udp, icmp, icmp6, dns, http, tls, arp
+        #[arg(long = "protocol", value_name = "PROTO")]
+        protocol: Option<String>,
+        /// Filter by valid IPv4 or IPv6 host address
+        #[arg(long = "host", value_name = "IP")]
+        host: Option<String>,
+        /// Stop automatically after N seconds
+        #[arg(long = "duration", value_name = "SECS")]
+        duration: Option<u64>,
+        /// Stop automatically after capturing N packets
+        #[arg(long = "max-packets", value_name = "N")]
+        max_packets: Option<usize>,
+        /// Output valid JSON without decorative banners
+        #[arg(long = "json")]
+        json: bool,
+    },
+    /// List active local connections and best-effort process attribution
+    Connections {
+        /// Filter protocol prefix (e.g., tcp, tcp6, udp, udp6)
+        #[arg(long = "protocol", value_name = "PROTO")]
+        protocol: Option<String>,
+        /// Filter by IP address or process name
+        #[arg(long = "host", value_name = "QUERY")]
+        host: Option<String>,
+        /// Filter by connection state (e.g., ESTABLISHED, LISTEN)
+        #[arg(long = "state", value_name = "STATE")]
+        state: Option<String>,
+        /// Show listening sockets only
+        #[arg(long = "listening")]
+        listening: bool,
+        /// Output valid JSON without decorative banners
+        #[arg(long = "json")]
+        json: bool,
+    },
+    /// Check network-monitoring prerequisites, permissions, and speed-test health
+    Doctor {
+        /// Skip network checks
+        #[arg(long = "offline")]
+        offline: bool,
+        /// Output valid JSON without decorative banners
+        #[arg(long = "json")]
+        json: bool,
+    },
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "chaski",
     version = VERSION,
-    about = "chaski — terminal bandwidth & latency monitor",
+    about = "chaski — The Network Sentinel (performance & local security visibility)",
     disable_version_flag = true
 )]
 pub struct CliArgs {
+    #[command(subcommand)]
+    pub command: Option<SentinelCommand>,
+
     #[arg(short = 'v', long = "version", action = ArgAction::Version, help = "Print version")]
     pub version: (),
 
@@ -99,6 +160,7 @@ pub struct CliArgs {
     #[arg(
         short = 'p',
         long = "privacy",
+        global = true,
         overrides_with = "no_privacy",
         help = "Enable Privacy Mode (redact PII)"
     )]
@@ -106,6 +168,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "no-privacy",
+        global = true,
         overrides_with = "privacy",
         help = "Disable Privacy Mode even when the config file enables it"
     )]
@@ -119,6 +182,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "db",
+        global = true,
         value_name = "PATH",
         help = "Path to SQLite history database"
     )]
@@ -139,11 +203,12 @@ pub struct CliArgs {
     )]
     pub format: Option<OutputFormat>,
 
-    #[arg(long = "theme", value_parser = THEME_ORDER, help = "Color theme")]
+    #[arg(long = "theme", global = true, value_parser = THEME_ORDER, help = "Color theme")]
     pub theme: Option<String>,
 
     #[arg(
         long = "no-color",
+        global = true,
         overrides_with = "color",
         help = "Disable ANSI colors in CLI mode"
     )]
@@ -151,6 +216,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "color",
+        global = true,
         overrides_with = "no_color",
         help = "Force ANSI colors even when the config file disables them"
     )]
@@ -158,6 +224,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "unicode",
+        global = true,
         overrides_with = "no_unicode",
         help = "Force Unicode box-drawing and glyphs"
     )]
@@ -165,6 +232,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "no-unicode",
+        global = true,
         overrides_with = "unicode",
         help = "Use ASCII-only boxes, bars, and glyphs"
     )]
@@ -383,7 +451,8 @@ pub fn format_csv_result(
     up_mb: f64,
     profile: &ProfileFields,
 ) -> String {
-    let header = "tested_at,ping_ms,download_mbps,upload_mbps,down_mb,up_mb,isp,location,ip,iface,vpn,edge";
+    let header =
+        "tested_at,ping_ms,download_mbps,upload_mbps,down_mb,up_mb,isp,location,ip,iface,vpn,edge";
     let row = [
         csv_escape(tested_at),
         format!("{:.1}", ping_ms),
@@ -539,11 +608,8 @@ pub fn run_cli_test(
     let worker_runner = runner.clone();
     let server_clone = server.clone();
     std::thread::spawn(move || {
-        let res = worker_runner.run_test_with_server(
-            &server_clone,
-            preset.down_bytes,
-            preset.up_bytes,
-        );
+        let res =
+            worker_runner.run_test_with_server(&server_clone, preset.down_bytes, preset.up_bytes);
         let _ = tx.send(res);
     });
 
@@ -795,7 +861,10 @@ pub fn run_cli_test(
 
     let latency_summary = match (res.ping_min_ms, res.ping_max_ms, res.jitter_ms) {
         (Some(min), Some(max), Some(jit)) => {
-            format!("{:.1} ms (min {min:.1} / max {max:.1} / jit {jit:.1})", res.ping_ms)
+            format!(
+                "{:.1} ms (min {min:.1} / max {max:.1} / jit {jit:.1})",
+                res.ping_ms
+            )
         }
         _ => format!("{:.1} ms", res.ping_ms),
     };
@@ -1299,8 +1368,7 @@ pub fn uninstall_desktop_entry(dir_override: Option<&Path>) -> Result<Option<Pat
     if !dest.exists() {
         return Ok(None);
     }
-    std::fs::remove_file(&dest)
-        .map_err(|e| format!("could not remove {}: {e}", dest.display()))?;
+    std::fs::remove_file(&dest).map_err(|e| format!("could not remove {}: {e}", dest.display()))?;
     Ok(Some(dest))
 }
 
@@ -1377,10 +1445,7 @@ pub fn run_cli_list_servers(
     let out = CliPrinter::new(use_color, is_tty, theme);
 
     if filtered.is_empty() {
-        println!(
-            "{}",
-            out.style("No matching servers found.", &["muted"])
-        );
+        println!("{}", out.style("No matching servers found.", &["muted"]));
         return 0;
     }
 
@@ -1393,10 +1458,16 @@ pub fn run_cli_list_servers(
     for s in filtered {
         println!(
             "{}  {}  {}  {}  {}",
-            out.style(&format!("{:<18}", s.id.chars().take(18).collect::<String>()), &["accent", "bold"]),
+            out.style(
+                &format!("{:<18}", s.id.chars().take(18).collect::<String>()),
+                &["accent", "bold"]
+            ),
             out.style(&format!("{:<6}", s.country), &["warn"]),
             out.style(&format!("{:<11}", s.provider.label()), &["muted"]),
-            out.style(&format!("{:<28}", s.name.chars().take(28).collect::<String>()), &["white"]),
+            out.style(
+                &format!("{:<28}", s.name.chars().take(28).collect::<String>()),
+                &["white"]
+            ),
             out.style(&s.host, &["muted"]),
         );
     }

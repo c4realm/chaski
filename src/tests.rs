@@ -232,7 +232,10 @@ fn test_update_version_and_prompt_logic() {
         100
     ));
     assert_eq!(channel_label("npm"), "npm");
-    assert_eq!(upgrade_command("npm"), "npm install -g @picogeeks/chaski@latest");
+    assert_eq!(
+        upgrade_command("npm"),
+        "npm install -g @picogeeks/chaski@latest"
+    );
     assert_eq!(upgrade_command("cargo"), "cargo install chaski --force");
     assert_eq!(upgrade_command("homebrew"), "brew upgrade chaski");
     assert_eq!(upgrade_command("aur"), "yay -Syu chaski-bin");
@@ -313,7 +316,15 @@ fn test_cli_format_flags_and_formatters() {
         server: "speed.cloudflare.com".to_string(),
         protocol: "HTTP/1.1".to_string(),
     };
-    let csv_out = format_csv_result("2026-12-16 02:20", 14.2, 245.67, 89.12, 25.0, 10.0, &profile);
+    let csv_out = format_csv_result(
+        "2026-12-16 02:20",
+        14.2,
+        245.67,
+        89.12,
+        25.0,
+        10.0,
+        &profile,
+    );
     let lines: Vec<&str> = csv_out.lines().collect();
     assert_eq!(lines.len(), 2);
     assert!(lines[0].starts_with("tested_at,ping_ms,download_mbps,upload_mbps"));
@@ -405,8 +416,8 @@ fn test_server_catalog_and_resolution() {
     let by_id = resolve_server(Some("hetzner-nbg1"), None, &catalog).unwrap();
     assert_eq!(by_id.country, "DE");
 
-    let custom = resolve_server(Some("https://speed.example.org/100MB.bin"), None, &catalog)
-        .unwrap();
+    let custom =
+        resolve_server(Some("https://speed.example.org/100MB.bin"), None, &catalog).unwrap();
     assert_eq!(custom.host, "speed.example.org");
     assert_eq!(custom.provider, ProviderKind::StaticHttp);
 
@@ -495,8 +506,7 @@ fn test_compute_latency_stats() {
     assert!((loss - 0.0).abs() < 1e-6);
 
     // Consecutive diffs: |20-10|=10, |15-20|=5, |25-15|=10 -> avg = 25/3
-    let (med, min, max, jit, loss) =
-        compute_latency_stats(&[10.0, 20.0, 15.0, 25.0], 1).unwrap();
+    let (med, min, max, jit, loss) = compute_latency_stats(&[10.0, 20.0, 15.0, 25.0], 1).unwrap();
     assert!((med - 20.0).abs() < 1e-6);
     assert!((min - 10.0).abs() < 1e-6);
     assert!((max - 25.0).abs() < 1e-6);
@@ -735,4 +745,66 @@ fn test_to_ascii_translates_theme_and_star() {
     let out = to_ascii("🎨 ★ 🔒 ♥");
     set_unicode(true);
     assert_eq!(out, "[THEME] * [LOCK] <3");
+}
+
+#[test]
+fn test_sentinel_config_validation_and_no_promisc() {
+    let dir = TempDir::new().unwrap();
+    let cfg_path = dir.path().join("sentinel.json");
+    std::fs::write(
+        &cfg_path,
+        r#"{
+            "monitor_interface": "eth0",
+            "refresh_interval_ms": 500,
+            "max_events": 250,
+            "redact_sensitive": true,
+            "persist_packet_payloads": true,
+            "promiscuous": true
+        }"#,
+    )
+    .unwrap();
+    let (cfg, issues) = load_config(Some(&cfg_path));
+    assert_eq!(cfg.monitor_interface.as_deref(), Some("eth0"));
+    assert_eq!(cfg.refresh_interval_ms, Some(500));
+    assert_eq!(cfg.max_events, Some(250));
+    assert_eq!(cfg.redact_sensitive, Some(true));
+    // persist_packet_payloads=true and unknown key promiscuous MUST both produce issues
+    assert_eq!(issues.len(), 2);
+}
+
+#[test]
+fn test_sentinel_cli_parsing() {
+    use crate::cli::{CliArgs, SentinelCommand};
+    use clap::Parser;
+
+    let args = CliArgs::try_parse_from([
+        "chaski",
+        "monitor",
+        "--interface",
+        "lo",
+        "--protocol",
+        "dns",
+        "--host",
+        "127.0.0.1",
+        "--json",
+    ])
+    .unwrap();
+    match args.command {
+        Some(SentinelCommand::Monitor {
+            interface,
+            protocol,
+            host,
+            json,
+            ..
+        }) => {
+            assert_eq!(interface.as_deref(), Some("lo"));
+            assert_eq!(protocol.as_deref(), Some("dns"));
+            assert_eq!(host.as_deref(), Some("127.0.0.1"));
+            assert!(json);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+
+    assert!(CliArgs::try_parse_from(["chaski", "monitor", "--promiscuous"]).is_err());
+    assert!(CliArgs::try_parse_from(["chaski", "--promiscuous"]).is_err());
 }

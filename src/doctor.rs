@@ -8,6 +8,8 @@ use serde::Serialize;
 use crate::config::{config_path, ConfigData};
 use crate::constants::{use_unicode, USER_AGENT_BROWSER, VERSION};
 use crate::history::HistoryStore;
+use crate::monitoring::capture::probe_capture_capability;
+use crate::monitoring::interfaces::{discover_interfaces, pick_default_interface};
 use crate::update::{
     channel_label, default_update_cache_path, detect_install_channel, read_update_cache,
 };
@@ -169,6 +171,47 @@ fn check_update_cache(path: &Path) -> (&'static str, String) {
     }
 }
 
+fn check_proc_net() -> (&'static str, String) {
+    let tcp_ok = Path::new("/proc/net/tcp").is_file();
+    let udp_ok = Path::new("/proc/net/udp").is_file();
+    if tcp_ok && udp_ok {
+        (
+            "ok",
+            "/proc/net/{tcp,udp} readable (connection monitoring ready)".to_string(),
+        )
+    } else if cfg!(target_os = "linux") {
+        ("warn", "/proc/net socket tables unavailable".to_string())
+    } else {
+        (
+            "warn",
+            "non-Linux OS (Sentinel monitoring targets Linux)".to_string(),
+        )
+    }
+}
+
+fn check_interfaces() -> (&'static str, String) {
+    let ifaces = discover_interfaces();
+    if ifaces.is_empty() {
+        return ("warn", "no network interfaces discovered".to_string());
+    }
+    let def = pick_default_interface(&ifaces)
+        .map(|i| i.name.as_str())
+        .unwrap_or("none");
+    (
+        "ok",
+        format!("{} local interface(s) found (default: {def})", ifaces.len()),
+    )
+}
+
+fn check_capture_perms() -> (&'static str, String) {
+    let (ok, detail) = probe_capture_capability(None);
+    if ok {
+        ("ok", detail)
+    } else {
+        ("warn", detail)
+    }
+}
+
 pub fn run_doctor(
     db_path: &Path,
     config: &ConfigData,
@@ -205,6 +248,16 @@ pub fn run_doctor(
     push(
         "Update cache",
         check_update_cache(&default_update_cache_path()),
+    );
+    push("Connections", check_proc_net());
+    push("Interfaces", check_interfaces());
+    push("Capture", check_capture_perms());
+    push(
+        "Promiscuous",
+        (
+            "ok",
+            "permanently disabled (local-machine traffic only)".to_string(),
+        ),
     );
 
     let ok = !checks.iter().any(|c| c.status == "fail");

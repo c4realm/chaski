@@ -387,12 +387,7 @@ pub fn render_sparkline_live(vals: &[f64], peak: Option<f64>, floor: f64) -> Str
     render_sparkline_inner(vals, peak, floor, true)
 }
 
-fn render_sparkline_inner(
-    vals: &[f64],
-    peak: Option<f64>,
-    floor: f64,
-    pad_end: bool,
-) -> String {
+fn render_sparkline_inner(vals: &[f64], peak: Option<f64>, floor: f64, pad_end: bool) -> String {
     if vals.is_empty() {
         return String::new();
     }

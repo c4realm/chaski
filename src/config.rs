@@ -7,7 +7,7 @@ use crate::theme::{normalize_theme_name, THEME_ORDER};
 
 pub const CONFIG_ENV: &str = "CHASKI_CONFIG";
 pub const THEME_ENV: &str = "CHASKI_THEME";
-pub const CONFIG_KEYS: [&str; 10] = [
+pub const CONFIG_KEYS: [&str; 15] = [
     "size",
     "privacy",
     "color",
@@ -18,6 +18,11 @@ pub const CONFIG_KEYS: [&str; 10] = [
     "server",
     "country",
     "servers",
+    "monitor_interface",
+    "refresh_interval_ms",
+    "max_events",
+    "redact_sensitive",
+    "persist_packet_payloads",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +50,10 @@ pub struct ConfigData {
     pub server: Option<String>,
     pub country: Option<String>,
     pub servers: Vec<CustomServerEntry>,
+    pub monitor_interface: Option<String>,
+    pub refresh_interval_ms: Option<u64>,
+    pub max_events: Option<usize>,
+    pub redact_sensitive: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +66,10 @@ pub struct ResolvedSettings {
     pub theme: String,
     pub server: Option<String>,
     pub country: Option<String>,
+    pub monitor_interface: String,
+    pub refresh_interval_ms: u64,
+    pub max_events: usize,
+    pub redact_sensitive: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -218,6 +231,33 @@ pub fn load_config(path: Option<&Path>) -> (ConfigData, Vec<String>) {
                 }
                 _ => issues.push(format!("theme must be one of {}", THEME_ORDER.join(", "))),
             },
+            "monitor_interface" => match value.as_str() {
+                Some(s) if !s.trim().is_empty() => {
+                    settings.monitor_interface = Some(s.trim().to_string());
+                }
+                _ => issues.push(
+                    "monitor_interface must be a non-empty interface name or 'auto'".to_string(),
+                ),
+            },
+            "refresh_interval_ms" => match value.as_u64() {
+                Some(n) if (250..=10_000).contains(&n) => settings.refresh_interval_ms = Some(n),
+                _ => issues.push("refresh_interval_ms must be between 250 and 10000".to_string()),
+            },
+            "max_events" => match value.as_u64() {
+                Some(n) if (50..=5_000).contains(&n) => settings.max_events = Some(n as usize),
+                _ => issues.push("max_events must be between 50 and 5000".to_string()),
+            },
+            "redact_sensitive" => match value.as_bool() {
+                Some(b) => settings.redact_sensitive = Some(b),
+                None => issues.push("redact_sensitive must be true or false".to_string()),
+            },
+            "persist_packet_payloads" => match value.as_bool() {
+                Some(false) => {}
+                _ => issues.push(
+                    "persist_packet_payloads must be false (chaski never persists packet payloads)"
+                        .to_string(),
+                ),
+            },
             _ => {}
         }
     }
@@ -226,11 +266,9 @@ pub fn load_config(path: Option<&Path>) -> (ConfigData, Vec<String>) {
 }
 
 fn is_valid_interval_str(s: &str) -> bool {
-    if s.is_empty() {
+    let Some(last) = s.as_bytes().last().copied() else {
         return false;
-    }
-    let bytes = s.as_bytes();
-    let last = *bytes.last().unwrap();
+    };
     let digits = if matches!(last, b's' | b'm' | b'h' | b'd') {
         s[..s.len() - 1].trim()
     } else {
@@ -277,6 +315,16 @@ pub fn resolve_settings(cli: &CliOverrides, config: &ConfigData) -> ResolvedSett
 
     let server = cli.server.clone().or_else(|| config.server.clone());
     let country = cli.country.clone().or_else(|| config.country.clone());
+    let monitor_interface = config
+        .monitor_interface
+        .clone()
+        .unwrap_or_else(|| "auto".to_string());
+    let refresh_interval_ms = config
+        .refresh_interval_ms
+        .unwrap_or(1000)
+        .clamp(250, 10_000);
+    let max_events = config.max_events.unwrap_or(1000).clamp(50, 5_000);
+    let redact_sensitive = config.redact_sensitive.unwrap_or(true);
 
     ResolvedSettings {
         size,
@@ -287,6 +335,10 @@ pub fn resolve_settings(cli: &CliOverrides, config: &ConfigData) -> ResolvedSett
         theme,
         server,
         country,
+        monitor_interface,
+        refresh_interval_ms,
+        max_events,
+        redact_sensitive,
     }
 }
 

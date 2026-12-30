@@ -1,1 +1,5 @@
-target
+target/
+*.pcap
+*.pcapng
+.env
+.env.*
